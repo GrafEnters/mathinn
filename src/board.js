@@ -60,8 +60,9 @@ export class Board {
     this.base = el('canvas', {className: 'layer'})
     this.top = el('canvas', {className: 'layer', tabIndex: 0, ariaLabel: 'Доска'})
     root.replaceChildren(this.base, this.top, this.#tools(), this.#style(), this.#corner())
-    this.ctx = this.base.getContext('2d', {alpha: false})
-    this.over = this.top.getContext('2d', {desynchronized: true})
+    this.ctx = this.base.getContext('2d')
+    // Без desynchronized: с ним Chrome на части видеокарт теряет прозрачность, и слой закрывает доску чёрным.
+    this.over = this.top.getContext('2d')
 
     this.resizer = new ResizeObserver(() => this.#resize())
     this.resizer.observe(root)

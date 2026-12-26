@@ -134,7 +134,7 @@ try {
   await b.keyboard.press('Escape')
   await drag(b, [await spot(b, 'CC₁', 0), await spot(b, 'CC₁', 0.75)])
   const set = (page, id, v) => page.locator(id).evaluate((r, v) => { r.value = v; r.oninput() }, v)
-  await set(a, '#see-faces', 1); await set(a, '#see-plane', 0.9); await set(a, '#see-section', 0.2)
+  await set(a, '#see-faces', 0); await set(a, '#see-plane', 0.1); await set(a, '#see-section', 0.8)
   check('три прозрачности независимы', await until(b, () => { const s = mathinn.lesson.figures.state; return s.faces === 0 && s.plane === 0.1 && s.section === 0.8 }))
   // Оба меняют фигуру одновременно: ничья правка не должна пропасть.
   await Promise.all([
@@ -147,7 +147,7 @@ try {
   await a.waitForTimeout(150)
   await a.screenshot({path: `${OUT}/edges.png`})
   await a.check('#cut')
-  await set(a, '#see-faces', 0.4)
+  await set(a, '#see-faces', 0.6)
   await a.waitForTimeout(150)
   await a.screenshot({path: `${OUT}/cut.png`})
   await a.click('#to-board')

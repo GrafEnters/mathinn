@@ -13,6 +13,7 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children)
   return node
 }
+// Ползунки: 0% не видно, 100% непрозрачно
 const SEE = {faces: 'Стенки', plane: 'Плоскость', section: 'Сечение внутри'}
 
 /** Одна общая фигура на двоих: поворот, точки и прозрачность видны обоим. */
@@ -101,7 +102,7 @@ export class Figures {
     })
     this.title = el('h2')
     this.params = el('div', {className: 'knobs'})
-    this.see = Object.fromEntries(Object.entries(SEE).map(([key, title]) => [key, this.#slider(title, 0, 1, 0.05, v => this.set({[key]: Math.round((1 - v) * 100) / 100}))]))
+    this.see = Object.fromEntries(Object.entries(SEE).map(([key, title]) => [key, this.#slider(title, 0, 1, 0.05, v => this.set({[key]: Math.round(v * 100) / 100}))]))
     for (const [key, s] of Object.entries(this.see)) s.range.id = `see-${key}`
     this.edges = this.#check('Только рёбра', on => this.set({faces: on ? 0 : START.faces}))
     this.axis = this.#check('Показать высоту', axis => this.set({axis}))
@@ -114,7 +115,7 @@ export class Figures {
     return el('div', {className: 'solid-panel'},
       el('div', {className: 'kinds'}, ...this.kinds),
       this.title, this.params, this.axis.row,
-      el('h3', {textContent: 'Прозрачность'}), el('div', {className: 'knobs'}, ...Object.values(this.see).map(s => s.row)), this.edges.row,
+      el('h3', {textContent: 'Непрозрачность'}), el('div', {className: 'knobs'}, ...Object.values(this.see).map(s => s.row)), this.edges.row,
       el('div', {className: 'head'}, el('h3', {textContent: 'Сечение'}), this.wipe), this.points, this.info, this.cut.row,
       copy)
   }
@@ -138,8 +139,8 @@ export class Figures {
       value.textContent = String(Math.round(params[key] * 100) / 100).replace('.', ',')
     }
     for (const [key, {range, value}] of Object.entries(this.see)) {
-      range.value = 1 - state[key]
-      value.textContent = `${Math.round((1 - state[key]) * 100)}%`
+      range.value = state[key]
+      value.textContent = `${Math.round(state[key] * 100)}%`
     }
     this.edges.input.checked = state.faces === 0
     this.axis.input.checked = state.axis
