@@ -1,0 +1,24 @@
+{
+  "name": "mathinn",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "node --test test/solid.test.mjs",
+    "test:call": "node test/call.mjs",
+    "test:lesson": "node test/lesson.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/golos-text": "6.0.0",
+    "@fontsource/dela-gothic-one": "6.0.0",
+    "@trystero-p2p/mqtt": "0.27.0",
+    "@trystero-p2p/nostr": "0.27.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "vite": "8.4.6"
+  }
+}

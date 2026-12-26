@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2d1470">
+<title>Mathinn</title>
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-ear" viewBox="0 0 24 24"><path d="M4 16v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="5" height="7" rx="2"/><rect x="16" y="14" width="5" height="7" rx="2"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-4v10l-6-4"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 14V8m-3 3 3-3 3 3"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-exit" viewBox="0 0 24 24"><path d="M3 14c5-5 13-5 18 0l-3 3-4-2v-3a9 9 0 0 0-4 0v3l-4 2z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+</svg>
+
+<main id="lobby">
+  <h1>Mathinn</h1>
+  <div id="my-face"></div>
+  <form id="join" class="bubble">
+    <p id="lobby-text">Уроки математики один на один. Создай комнату и отправь ученику ссылку.</p>
+    <label>Как тебя зовут
+      <input id="name" maxlength="24" autocomplete="nickname" required>
+    </label>
+    <button class="primary" id="enter">Создать урок</button>
+    <div class="row">
+      <button type="button" class="plain" data-open="settings">Звук и устройства</button>
+      <button type="button" class="plain" data-open="link">Проверка связи</button>
+    </div>
+    <p id="lobby-error" class="error" role="alert"></p>
+  </form>
+</main>
+
+<main id="call" hidden>
+  <header>
+    <strong>Mathinn</strong>
+    <button class="status" data-open="link" id="status">Ждём второго</button>
+    <div id="tabs" role="tablist">
+      <button role="tab" data-tab="board">Доска</button>
+      <button role="tab" data-tab="solid">Фигуры</button>
+      <button role="tab" data-tab="screen" id="tab-screen" hidden>Экран</button>
+    </div>
+    <button class="invite" id="invite">Скопировать приглашение</button>
+  </header>
+
+  <section id="work">
+    <div id="board" role="tabpanel"></div>
+    <div id="solid" role="tabpanel" hidden></div>
+    <div id="screens" role="tabpanel" hidden></div>
+  </section>
+  <section id="stage" aria-label="Участники"></section>
+
+  <aside id="side">
+    <details id="pads-box">
+      <summary>Саундпад</summary>
+      <div class="head">
+        <button class="plain" id="stop">Стоп</button>
+        <input type="file" id="sound-file" accept="audio/*,video/mp4,video/webm" multiple hidden>
+      </div>
+      <div id="pads"></div>
+      <label class="fader">Громкость звуков <input type="range" id="pad-volume" min="0" max="1.5" step="0.01"></label>
+    </details>
+    <section id="chat-box" aria-label="Чат">
+      <div id="messages" aria-live="polite"></div>
+      <form id="chat">
+        <input id="message" maxlength="4000" autocomplete="off" placeholder="Сообщение" aria-label="Сообщение">
+        <button class="plain">Отправить</button>
+      </form>
+    </section>
+  </aside>
+
+  <footer>
+    <button id="b-mic" title="Клавиша M"><svg><use href="#i-mic"/></svg><span>Микрофон</span></button>
+    <button id="b-deaf" title="Клавиша D"><svg><use href="#i-ear"/></svg><span>Звук</span></button>
+    <button id="b-cam"><svg><use href="#i-cam"/></svg><span>Камера</span></button>
+    <button id="b-screen"><svg><use href="#i-screen"/></svg><span>Экран</span></button>
+    <button id="b-side"><svg><use href="#i-panel"/></svg><span>Чат</span></button>
+    <button data-open="settings"><svg><use href="#i-gear"/></svg><span>Настройки</span></button>
+    <button id="b-leave" class="danger"><svg><use href="#i-exit"/></svg><span>Выйти</span></button>
+  </footer>
+</main>
+
+<dialog id="screen">
+  <form method="dialog">
+    <h2>Показать экран</h2>
+    <div id="presets"></div>
+    <p class="hint">Чтобы был слышен звук, включи его в окне выбора. Звук передают Chrome и Edge. Если собеседник слышит сам себя, показывай вкладку или окно, а не весь экран.</p>
+    <div class="row"><button class="primary" value="ok">Выбрать экран</button><button class="plain" value="">Отмена</button></div>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Настройки</h2>
+    <div class="scroll">
+    <label>Микрофон <select id="s-mic"></select></label>
+    <label>Камера <select id="s-cam"></select></label>
+    <label id="s-out-box">Куда выводить звук <select id="s-out"></select></label>
+    <label class="check"><input type="checkbox" id="s-noise"> Убирать шум</label>
+    <label class="check"><input type="checkbox" id="s-echo"> Убирать эхо</label>
+    <label class="check"><input type="checkbox" id="s-gain"> Выравнивать громкость голоса</label>
+    <details id="s-more">
+      <summary>Экспериментальные функции</summary>
+      <h3>Ретранслятор (TURN)</h3>
+      <p class="hint">Нужен, только если урок не соединяется. Данные попадут в приглашение. Сработает при следующем входе.</p>
+    <label>Адреса через запятую <input id="s-turn" placeholder="turns:turn.example.com:443?transport=tcp" autocomplete="off" spellcheck="false"></label>
+    <label>Логин <input id="s-user" autocomplete="off" spellcheck="false"></label>
+    <label>Пароль <input id="s-pass" type="password" autocomplete="new-password"></label>
+    <label class="check"><input type="checkbox" id="s-relay"> Соединяться только через TURN (собеседник не увидит твой IP)</label>
+    </details>
+    </div>
+    <p id="s-error" class="error" role="alert"></p>
+    <div class="row"><button class="primary" id="s-save" value="ok">Сохранить</button><button class="plain" value="">Отмена</button></div>
+  </form>
+</dialog>
+
+<dialog id="link">
+  <h2>Проверка связи</h2>
+  <div id="peers-report"></div>
+  <h3>Этот компьютер</h3>
+  <dl id="net-report"></dl>
+  <p id="verdict"></p>
+  <div class="row">
+    <button class="primary" id="check">Проверить</button>
+    <button class="plain" id="copy-report">Скопировать отчёт</button>
+    <button class="plain" data-close>Закрыть</button>
+  </div>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
