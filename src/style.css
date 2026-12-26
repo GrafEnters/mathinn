@@ -144,6 +144,19 @@ header strong { font: 400 1.35rem/1 var(--display); letter-spacing: -.02em; }
 .symbols button { width: 2.1rem; height: 2.1rem; padding: 0; border-radius: 10px; background: none; }
 .symbols button:hover { background: var(--milk); }
 
+.corner button[aria-pressed=true] { background: var(--ink); color: var(--lemon); }
+.picked:not([hidden]) { position: absolute; display: flex; translate: -50% 0; }
+.picked button { display: flex; align-items: center; gap: .4rem; padding: .35rem .9rem .35rem .6rem; border-radius: 99px; background: var(--haze); font-size: .92rem; white-space: nowrap; }
+.picked button[aria-pressed=true] { background: var(--ink); color: var(--lemon); }
+.follows { position: absolute; left: .75rem; bottom: .75rem; display: grid; justify-items: start; gap: .35rem; }
+.follows > * { display: flex; align-items: center; gap: .4rem; max-width: 17rem; margin: 0; padding: .35rem .9rem .35rem .6rem; border-radius: 99px; font-size: .92rem; font-weight: 600; white-space: nowrap; }
+.follows span { overflow: hidden; text-overflow: ellipsis; }
+.follows svg, .picked svg { flex: none; width: 1.4rem; height: 1.4rem; }
+.follows .watch { background: var(--haze); }
+.follows .watch[aria-pressed=true], .follows .watcher { background: var(--person); color: var(--ink); }
+#board.following::after { content: ''; position: absolute; inset: 0; border: 5px solid var(--leader); border-radius: inherit; pointer-events: none; }
+#board { border-radius: inherit; }
+
 /* Фигуры */
 #solid:not([hidden]) { display: grid; grid-template-columns: 17.5rem minmax(0, 1fr); }
 .solid-view { position: relative; min-width: 0; }
@@ -282,6 +295,7 @@ dialog form, #link[open], #presets, #peers-report { display: grid; gap: .85rem; 
   aside { grid-area: work; z-index: 2; margin: 0 .5rem .4rem; }
   .style { top: auto; bottom: 4.1rem; }
   .corner { bottom: .5rem; right: 50%; translate: 50% 0; }
+  .follows { bottom: 7.4rem; left: auto; right: .5rem; justify-items: end; }
   .tools { left: .4rem; padding: .2rem; top: .4rem; translate: 0 0; }
   .tools button { width: 2.35rem; height: 2.35rem; }
   .corner button { width: 2.35rem; height: 2.35rem; }

@@ -373,14 +373,21 @@ function listen() {
     setTimeout(measure, 1000)
     note(`${peer.state.name} на уроке`)
   })
-  on('state', ({peer}) => renderPeer(peer))
+  const person = peer => ({id: peer.id, name: peer.state.name, color: colorOf(peer.state.name)})
+  on('state', ({peer}) => {
+    renderPeer(peer)
+    lesson?.meet(person(peer))
+  })
   on('stream', ({peer, kind, stream}) => {
     if (kind === 'mic') engine.attach(`${peer.id}:mic`, stream, Number(tiles.get(peer.id)?.range.value ?? 1))
     else peer[kind] = stream
     renderPeer(peer)
   })
-  on('ready', ({peer}) => lesson?.store.hello(peer.id))
-  on('sync', ({peer, data}) => lesson?.receive({id: peer.id, name: peer.state.name, color: colorOf(peer.state.name)}, data))
+  on('ready', ({peer}) => {
+    lesson?.store.hello(peer.id)
+    lesson?.meet(person(peer))
+  })
+  on('sync', ({peer, data}) => lesson?.receive(person(peer), data))
   on('leave', ({peer}) => {
     lesson?.forget(peer.id)
     for (const kind of ['mic', 'screen']) engine.detach(`${peer.id}:${kind}`)

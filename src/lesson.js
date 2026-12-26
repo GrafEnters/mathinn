@@ -15,7 +15,7 @@ export class Lesson {
   constructor({room, me, toast, send}) {
     this.room = room
     this.store = new Store(me, send)
-    const live = data => send(data)
+    const live = (data, to) => send(data, to)
     this.board = new Board($('board'), this.store, {send: live, toast})
     this.figures = new Figures($('solid'), this.store, {send: live, toBoard: pic => {
       this.open('board')
@@ -85,7 +85,11 @@ export class Lesson {
       if (missing && !data.again) this.store.hello(peer.id, 1)
     }
     if (finite(data.c) && data.c.length === 2) (data.on === 'solid' ? this.figures : this.board).cursor(peer, ...data.c)
-    if (finite(data.v) && data.v.length === 4) { this.#show('board'); this.board.show(data.v, 6) }
+    if (finite(data.v) && data.v.length === 4) {
+      if (data.pull) this.#show('board')
+      this.board.leaderView(peer, data.v, Number(data.h) || 0, Boolean(data.pull))
+    }
+    if (data.f === 0 || data.f === 1) this.board.followed(peer.id, data.f === 1)
     const ink = data.i
     if (ink && /^[\w-]{1,40}$/.test(ink.id) && (ink.stop || (finite(ink.p) && ink.p.length < 5000 && ink.at >= 0 && ink.at < 40000 && /^#[0-9a-f]{6}$/i.test(ink.c) && ink.w > 0 && ink.w <= 60))) this.board.ink(ink)
   }
@@ -106,6 +110,10 @@ export class Lesson {
       this.board.add({t: 'text', x: x - 150, y: y - 30, s: 30, c: this.board.color, v: text.slice(0, 4000)}, true)
     }
     return true
+  }
+
+  meet(peer) {
+    this.board.meet(peer)
   }
 
   forget(peerId) {

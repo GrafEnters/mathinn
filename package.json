@@ -9,7 +9,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "test": "node --test test/solid.test.mjs",
     "test:call": "node test/call.mjs",
-    "test:lesson": "node test/lesson.mjs"
+    "test:lesson": "node test/lesson.mjs",
+    "test:together": "node test/together.mjs"
   },
   "dependencies": {
     "@fontsource-variable/golos-text": "6.0.0",

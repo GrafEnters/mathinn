@@ -109,6 +109,17 @@ function picture(src) {
 }
 
 export function paint(ctx, o) {
+  if (!o.r) return paintFlat(ctx, o)
+  const [cx, cy] = centerOf(o)
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(o.r)
+  ctx.translate(-cx, -cy)
+  paintFlat(ctx, o)
+  ctx.restore()
+}
+
+function paintFlat(ctx, o) {
   if (o.t === 'text') {
     ctx.font = fontOf(o.s)
     ctx.fillStyle = o.c
@@ -128,8 +139,28 @@ export function paint(ctx, o) {
   }
 }
 
-/** [x1, y1, x2, y2] с учётом толщины линии */
-export const boxOf = o => memo(boxes, o, () => {
+/** Поворот точки вокруг центра */
+export const spin = (x, y, cx, cy, turn) => {
+  const [c, s] = [Math.cos(turn), Math.sin(turn)]
+  return [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c]
+}
+const cornersOf = ([x1, y1, x2, y2]) => [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
+function centerOf(o) {
+  const b = flatBox(o)
+  return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]
+}
+
+/** Рамка на доске [x1, y1, x2, y2], уже с поворотом */
+const turned = new WeakMap()
+export const boxOf = o => (o.r ? memo(turned, o, () => {
+  const [cx, cy] = centerOf(o)
+  const p = cornersOf(flatBox(o)).map(([x, y]) => spin(x, y, cx, cy, o.r))
+  const [xs, ys] = [p.map(q => q[0]), p.map(q => q[1])]
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}) : flatBox(o))
+
+/** Рамка до поворота с учётом толщины линии */
+export const flatBox = o => memo(boxes, o, () => {
   if (o.t === 'text') { const [w, h] = textSize(o.v, o.s); return [o.x, o.y, o.x + w, o.y + h] }
   if (o.t === 'img' || o.t === 'pic') return [o.x, o.y, o.x + o.w, o.y + o.h]
   const d = o.p ?? o.a
@@ -144,7 +175,8 @@ export const boxOf = o => memo(boxes, o, () => {
 
 /** r — допуск в единицах доски */
 export function hit(o, x, y, r) {
-  const b = boxOf(o)
+  if (o.r) [x, y] = spin(x, y, ...centerOf(o), -o.r)
+  const b = flatBox(o)
   if (x < b[0] - r || y < b[1] - r || x > b[2] + r || y > b[3] + r) return false
   if (['text', 'img', 'pic'].includes(o.t)) return true
   ruler.lineWidth = o.w + r * 2
@@ -163,4 +195,18 @@ export function moved(o, dx, dy, k = 1, ox = 0, oy = 0) {
   if (o.t === 'text') next.s = Math.max(4, round(o.s * k))
   else { next.w = round(o.w * k); next.h = round(o.h * k) }
   return next
+}
+
+/** Поворот объекта на угол turn вокруг (cx, cy) */
+export function rotated(o, cx, cy, turn) {
+  if (['pen', 'line', 'arrow'].includes(o.t)) {
+    const key = o.p ? 'p' : 'a'
+    const d = []
+    for (let i = 0; i < o[key].length; i += 2) d.push(...spin(o[key][i], o[key][i + 1], cx, cy, turn).map(round))
+    return {...o, [key]: d}
+  }
+  const [x, y] = centerOf(o)
+  const [nx, ny] = spin(x, y, cx, cy, turn)
+  const r = Math.atan2(Math.sin((o.r ?? 0) + turn), Math.cos((o.r ?? 0) + turn))
+  return {...moved(o, nx - x, ny - y), r: Math.abs(r) < 1e-4 ? 0 : r}
 }

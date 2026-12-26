@@ -1,4 +1,4 @@
-import {boxOf, hit, inkPath, moved, outline, paint, textSize, whenPictureLoads} from './paint.js'
+import {boxOf, flatBox, hit, inkPath, moved, paint, rotated, spin, textSize, whenPictureLoads} from './paint.js'
 import {onBoard} from './store.js'
 
 const CELL = 32
@@ -18,6 +18,10 @@ const TOOLS = {
   image: ['', 'Вставить картинку', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 5"/>']
 }
 const SYMBOLS = [...'√²³₁₂·±≤≥≠≈πα' + 'βγφ°∠⊥∥△∈∞⇒']
+const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'
+const UNLOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.500-2"/>'.replace('.500', '.5')
+const LOCK_MARK = new Path2D('M-6-1h12v8h-12zM-3.5-1v-3a3.5 3.5 0 0 1 7 0v3')
+const GAP = 10 // от объекта до рамки выделения, в пикселях
 const SHAPES = ['line', 'arrow', 'rect', 'tri', 'oval']
 const newId = () => crypto.randomUUID().slice(0, 13)
 const el = (tag, props = {}, ...children) => {
@@ -48,6 +52,12 @@ export class Board {
   #space = false
   #penSeen = false
   #lastCursor = 0
+  #people = new Map() // кто сейчас на уроке
+  #followers = new Set()
+  #following = null
+  #leaderView = null
+  #hop = 0 // сколько человек между мной и тем, кто на самом деле ведёт
+  #viewTimer = null
 
   constructor(root, store, {send, toast}) {
     this.root = root
@@ -59,7 +69,7 @@ export class Board {
 
     this.base = el('canvas', {className: 'layer'})
     this.top = el('canvas', {className: 'layer', tabIndex: 0, ariaLabel: 'Доска'})
-    root.replaceChildren(this.base, this.top, this.#tools(), this.#style(), this.#corner())
+    root.replaceChildren(this.base, this.top, this.#tools(), this.#style(), this.#corner(), this.#picked(), this.follows = el('div', {className: 'follows'}))
     this.ctx = this.base.getContext('2d')
     // Без desynchronized: с ним Chrome на части видеокарт теряет прозрачность, и слой закрывает доску чёрным.
     this.over = this.top.getContext('2d')
@@ -86,6 +96,7 @@ export class Board {
     this.off.abort()
     this.resizer.disconnect()
     cancelAnimationFrame(this.#frame)
+    clearTimeout(this.#viewTimer)
     this.root.replaceChildren()
   }
 
@@ -139,9 +150,15 @@ export class Board {
     return el('div', {className: 'corner'},
       this.undoButton, this.redoButton,
       button('Показать всё', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', () => this.fit()),
-      button('Позвать собеседника сюда', '<circle cx="12" cy="12" r="3"/><path d="M2 12c5-9 15-9 20 0-5 9-15 9-20 0z"/>', () => this.call(), 'call-here'),
+      button('Позвать к себе: собеседник начнёт следить за тобой', '<circle cx="12" cy="12" r="3"/><path d="M2 12c5-9 15-9 20 0-5 9-15 9-20 0z"/>', () => this.call(), 'call-here'),
       button('Скачать доску картинкой', '<path d="M12 4v11m-4-4 4 4 4-4M5 20h14"/>', () => this.download()),
       button('Очистить доску', '<path d="M5 7h14M10 4h4M7 7l1 13h8l1-13"/>', () => this.clear(), 'clear'))
+  }
+
+  #picked() {
+    this.lockButton = el('button', {id: 'lock', onclick: () => this.toggleLock()})
+    this.pickedBar = el('div', {className: 'picked', hidden: true}, this.lockButton)
+    return this.pickedBar
   }
 
   #sync() {
@@ -171,6 +188,8 @@ export class Board {
     if (this.w) { this.view.x += (this.w - w) / 2 / this.view.k; this.view.y += (this.h - h) / 2 / this.view.k }
     else { this.view.x = -w / 2; this.view.y = -h / 2 }
     Object.assign(this, {w, h, dpr})
+    if (this.#leaderView) this.#showLeader()
+    else this.#shareView()
     for (const canvas of [this.base, this.top]) { canvas.width = w * dpr; canvas.height = h * dpr }
     this.#draw(3)
   }
@@ -180,8 +199,11 @@ export class Board {
     return [(e.clientX - r.left) / this.view.k + this.view.x, (e.clientY - r.top) / this.view.k + this.view.y]
   }
 
-  #setView(view) {
+  #setView(view, leader = false) {
+    // Сам подвинул доску: значит, дальше смотрит своё.
+    if (!leader && this.#following) this.follow(null)
     this.view = {x: view.x, y: view.y, k: Math.min(6, Math.max(0.08, view.k))}
+    this.#shareView()
     this.#placeText?.()
     this.#redraw(3)
   }
@@ -204,10 +226,10 @@ export class Board {
     return items.map(boxOf).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], [Infinity, Infinity, -Infinity, -Infinity])
   }
 
-  show([x1, y1, x2, y2], limit = 1.5) {
+  show([x1, y1, x2, y2], limit = 1.5, leader = false) {
     if (!this.w || !(x2 >= x1)) return
     const k = Math.min(limit, this.w / Math.max(1, x2 - x1), this.h / Math.max(1, y2 - y1))
-    this.#setView({k, x: (x1 + x2) / 2 - this.w / 2 / k, y: (y1 + y2) / 2 - this.h / 2 / k})
+    this.#setView({k, x: (x1 + x2) / 2 - this.w / 2 / k, y: (y1 + y2) / 2 - this.h / 2 / k}, leader)
   }
 
   fit() {
@@ -217,9 +239,97 @@ export class Board {
   }
 
   call() {
+    if (!this.#people.size) return this.toast('Пока звать некого: на уроке только ты')
+    this.follow(null)
+    this.send({v: this.#area(), h: 0, pull: 1})
+  }
+
+  // ---------- Слежение ----------
+
+  #area() {
     const {x, y, k} = this.view
-    this.send({v: [x, y, x + this.w / k, y + this.h / k]})
-    this.toast('Собеседник видит то же место')
+    return [x, y, x + this.w / k, y + this.h / k]
+  }
+
+  #shareView() {
+    if (!this.#followers.size || !this.w) return
+    this.#viewTimer ??= setTimeout(() => {
+      this.#viewTimer = null
+      for (const id of this.#followers) this.send({v: this.#area(), h: this.#hop}, id)
+    }, 33)
+  }
+
+  #showLeader() {
+    this.show(this.#leaderView, 6, true)
+  }
+
+  /** id собеседника или null, чтобы перестать */
+  follow(id) {
+    if (id === this.#following) return
+    if (this.#following) this.send({f: 0}, this.#following)
+    this.#following = id
+    this.#leaderView = null
+    this.#hop = 0
+    if (id) this.send({f: 1}, id)
+    this.#renderFollows()
+  }
+
+  /** Собеседник начал или перестал следить за мной */
+  followed(id, on) {
+    // Следить друг за другом нельзя: ведёт тот, за кем пошли последним.
+    if (on && this.#following === id) this.follow(null)
+    if (on) this.#followers.add(id)
+    else this.#followers.delete(id)
+    this.#shareView()
+    this.#renderFollows()
+  }
+
+  leaderView(peer, area, hop, pull) {
+    if (pull && this.#following !== peer.id) {
+      this.follow(peer.id)
+      this.toast(`${peer.name} зовёт к себе. Подвинь доску, чтобы смотреть самостоятельно.`)
+    }
+    if (this.#following !== peer.id) return
+    // Втроём можно пойти друг за другом по кругу: разрываем.
+    if (hop > 3) return this.follow(null)
+    this.#hop = hop + 1
+    this.#leaderView = area
+    this.#showLeader()
+  }
+
+  /** Собеседник пришёл, сменил имя или переподключился */
+  meet(peer) {
+    this.#people.set(peer.id, peer)
+    if (this.#following === peer.id) this.send({f: 1}, peer.id)
+    this.#renderFollows()
+  }
+
+  #renderFollows() {
+    const eye = svg('<circle cx="12" cy="12" r="3"/><path d="M2 12c5-9 15-9 20 0-5 9-15 9-20 0z"/>')
+    const pill = (tag, className, person, text) => {
+      const node = el(tag, {className, innerHTML: eye}, el('span', {textContent: text}))
+      node.style.setProperty('--person', person.color)
+      return node
+    }
+    const nodes = []
+    for (const id of this.#followers) {
+      const person = this.#people.get(id)
+      if (person) nodes.push(pill('p', 'watcher', person, `${person.name} следит за тобой`))
+    }
+    for (const person of this.#people.values()) {
+      const on = person.id === this.#following
+      const button = pill('button', 'watch', person, on ? `Следишь: ${person.name}` : `Следить: ${person.name}`)
+      button.ariaPressed = String(on)
+      button.title = on ? 'Перестать следить' : 'Двигаться по доске вместе с собеседником'
+      if (on) button.append(el('b', {textContent: '×'}))
+      button.onclick = () => this.follow(on ? null : person.id)
+      nodes.push(button)
+    }
+    this.follows.replaceChildren(...nodes)
+    const leader = this.#people.get(this.#following)
+    this.root.classList.toggle('following', Boolean(leader))
+    this.root.style.setProperty('--leader', leader?.color ?? '')
+    this.root.querySelector('#call-here').ariaPressed = String(this.#followers.size > 0)
   }
 
   // ---------- Рисование ----------
@@ -290,16 +400,29 @@ export class Board {
       ctx.strokeRect(a.x, a.y, a.x2 - a.x, a.y2 - a.y)
       ctx.setLineDash([])
     }
-    const box = this.#selBox()
-    if (box) {
-      const pad = 6 / view.k
-      ctx.strokeRect(box[0] - pad, box[1] - pad, box[2] - box[0] + pad * 2, box[3] - box[1] + pad * 2)
-      ctx.fillStyle = '#ffd83d'
+    if (this.tool === 'select') this.#drawLocks(ctx)
+    const f = this.#selFrame()
+    if (f) {
+      const c = f.corners
+      ctx.setLineDash(f.locked ? [6 / view.k, 5 / view.k] : [])
       ctx.beginPath()
-      ctx.arc(box[2] + pad, box[3] + pad, 8 / view.k, 0, 7)
-      ctx.fill()
+      c.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+      ctx.closePath()
       ctx.stroke()
+      ctx.setLineDash([])
+      // Белые углы меняют размер, жёлтый поворачивает.
+      if (!f.locked) c.forEach(([x, y], i) => {
+        const s = 6 / view.k
+        ctx.fillStyle = i === 2 ? '#ffd83d' : '#fff'
+        ctx.beginPath()
+        if (i === 2) ctx.arc(x, y, 9 / view.k, 0, 7)
+        else ctx.rect(x - s, y - s, s * 2, s * 2)
+        ctx.fill()
+        ctx.stroke()
+      })
+      if (a?.type === 'rotate') this.#drawAngle(ctx, c[2], f.r)
     }
+    this.#placePicked(f)
     for (const {x, y, color, name, at} of this.#cursors.values()) {
       if (performance.now() - at > 6000) continue
       const s = 1 / view.k
@@ -325,9 +448,91 @@ export class Board {
     }
   }
 
-  #selBox() {
+  #drawAngle(ctx, [x, y], turn) {
+    const text = `${Math.round(-turn * 180 / Math.PI) || 0}°`
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.scale(1 / this.view.k, 1 / this.view.k)
+    ctx.font = "600 15px 'Golos Text Variable', sans-serif"
+    const w = ctx.measureText(text).width + 18
+    ctx.fillStyle = '#1d0c4a'
+    ctx.beginPath()
+    ctx.roundRect(16, 12, w, 28, 14)
+    ctx.fill()
+    ctx.fillStyle = '#ffd83d'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, 25, 27)
+    ctx.restore()
+  }
+
+  #lockSpot(o) {
+    const b = boxOf(o)
+    return [b[2], b[1]]
+  }
+
+  #drawLocks(ctx) {
+    for (const o of this.#items()) {
+      if (!o.lock) continue
+      ctx.save()
+      ctx.translate(...this.#lockSpot(o))
+      ctx.scale(1 / this.view.k, 1 / this.view.k)
+      ctx.beginPath()
+      ctx.arc(0, 0, 13, 0, 7)
+      ctx.fillStyle = '#ded3f7'
+      ctx.fill()
+      ctx.strokeStyle = '#1d0c4a'
+      ctx.lineWidth = 2
+      ctx.stroke(LOCK_MARK)
+      ctx.restore()
+    }
+  }
+
+  #placePicked(f) {
+    const bar = this.pickedBar
+    bar.hidden = !f || Boolean(this.#action)
+    if (bar.hidden) return
+    const label = f.locked ? 'Открепить' : 'Закрепить'
+    if (this.lockButton.ariaLabel !== label) {
+      Object.assign(this.lockButton, {ariaLabel: label, title: `${label} (K)`, innerHTML: `${svg(f.locked ? LOCK : UNLOCK)}<span>${label}</span>`})
+      this.lockButton.ariaPressed = String(f.locked)
+    }
+    const {x, y, k} = this.view
+    const [xs, ys] = [f.corners.map(c => (c[0] - x) * k), f.corners.map(c => (c[1] - y) * k)]
+    const above = Math.min(...ys) - 58
+    const top = above > 60 ? above : Math.max(...ys) + 18
+    bar.style.left = `${Math.min(this.w - 80, Math.max(80, (Math.min(...xs) + Math.max(...xs)) / 2))}px`
+    bar.style.top = `${Math.min(this.h - 120, Math.max(66, top))}px`
+  }
+
+  #selected() {
     for (const id of this.#sel) if (!this.store.get(id)) this.#sel.delete(id)
-    return this.#sel.size ? this.#bounds([...this.#sel].map(id => this.store.get(id))) : null
+    return [...this.#sel].map(id => this.store.get(id))
+  }
+
+  /** Рамка выделения. У одного объекта она повёрнута вместе с ним, у нескольких ровная. */
+  #selFrame() {
+    const a = this.#action
+    const items = this.#selected()
+    if (!items.length) return null
+    let f = a?.type === 'rotate' ? {...a.frame, r: a.frame.r + a.turn} : null
+    if (!f) {
+      const one = items.length === 1 ? items[0] : null
+      f = {box: one ? flatBox(one) : this.#bounds(items), r: one?.r ?? 0}
+    }
+    const [x1, y1, x2, y2] = f.box
+    const [cx, cy, pad] = [(x1 + x2) / 2, (y1 + y2) / 2, GAP / this.view.k]
+    const around = p => [[x1 - p, y1 - p], [x2 + p, y1 - p], [x2 + p, y2 + p], [x1 - p, y2 + p]].map(([x, y]) => spin(x, y, cx, cy, f.r))
+    return {...f, cx, cy, corners: around(pad), inner: around(0), locked: items.some(o => o.lock)}
+  }
+
+  toggleLock() {
+    const items = this.#selected()
+    if (!items.length) return
+    const lock = items.some(o => o.lock) ? 0 : 1
+    const next = items.map(o => ({...o, lock}))
+    this.store.put(...next)
+    this.#record(items.map(o => [o.id, o]), next.map(o => [o.id, o]), 'lock')
+    this.#redraw(2)
   }
 
   // ---------- Правки ----------
@@ -338,8 +543,8 @@ export class Board {
     this.#redraw(3)
   }
 
-  #record(before, after) {
-    this.#undo.push([before, after])
+  #record(before, after, kind) {
+    this.#undo.push([before, after, kind])
     if (this.#undo.length > 200) this.#undo.shift()
     this.#redo = []
     this.#sync()
@@ -352,7 +557,20 @@ export class Board {
     this.#record(before, objects.map(o => [o.id, o]))
   }
 
-  #apply(states) {
+  // Закреплённое не меняется, пока не открыт замочек, даже если его закрепил собеседник.
+  #free(items) {
+    const free = items.filter(o => !this.store.get(o.id)?.lock)
+    if (free.length < items.length) this.toast('Объект закреплён. Выбери его и нажми «Открепить».')
+    return free
+  }
+
+  #apply(states, kind) {
+    if (kind === 'lock') {
+      this.store.put(...states.filter(([id]) => this.store.get(id)).map(([id, o]) => ({...this.store.get(id), lock: o.lock})))
+      return this.#sync()
+    }
+    const allowed = new Set(this.#free(states.map(([id]) => ({id}))).map(o => o.id))
+    states = states.filter(([id]) => allowed.has(id))
     const back = states.filter(([, o]) => o).map(([, o]) => o)
     if (back.length) this.store.put(...back)
     this.store.remove(...states.filter(([, o]) => !o).map(([id]) => id))
@@ -364,32 +582,33 @@ export class Board {
     const step = this.#undo.pop()
     if (!step) return
     this.#redo.push(step)
-    this.#apply(step[0])
+    this.#apply(step[0], step[2])
   }
 
   redo() {
     const step = this.#redo.pop()
     if (!step) return
     this.#undo.push(step)
-    this.#apply(step[1])
+    this.#apply(step[1], step[2])
   }
 
   #drop(ids) {
-    const before = ids.map(id => [id, this.store.get(id)]).filter(([, o]) => o)
+    const before = this.#free(ids.map(id => this.store.get(id)).filter(Boolean)).map(o => [o.id, o])
     if (!before.length) return
     this.store.remove(...before.map(([id]) => id))
     this.#record(before, before.map(([id]) => [id, undefined]))
   }
 
   clear() {
-    const ids = this.#items().map(o => o.id)
-    if (!ids.length) return
+    const items = this.#items()
+    const ids = items.filter(o => !o.lock).map(o => o.id)
+    if (!items.length) return
     this.#drop(ids)
-    this.toast('Доска очищена. Вернуть всё можно кнопкой «Отменить».')
+    this.toast(ids.length < items.length ? 'Закреплённое осталось на доске, остальное стёрто.' : 'Доска очищена. Вернуть всё можно кнопкой «Отменить».')
   }
 
   #restyle(patch) {
-    const items = [...this.#sel].map(id => this.store.get(id)).filter(o => o && (patch.c ? o.c : o.w && (o.p || o.a)))
+    const items = this.#selected().filter(o => !o.lock && (patch.c ? o.c : o.w && (o.p || o.a)))
     if (items.length) this.#commit(items.map(o => ({...o, ...patch})))
   }
 
@@ -451,7 +670,9 @@ export class Board {
   // ---------- Мышь, перо, пальцы ----------
 
   #hitAt(x, y, r = 6 / this.view.k) {
-    return this.#items().findLast(o => hit(o, x, y, r))
+    // Сквозь закреплённую картинку можно брать то, что под ней и на ней.
+    const under = this.#items().filter(o => hit(o, x, y, r))
+    return under.findLast(o => !o.lock) ?? under.at(-1)
   }
 
   #down(e) {
@@ -481,27 +702,37 @@ export class Board {
     else if (this.tool === 'text') {
       e.preventDefault()
       const under = this.#hitAt(x, y)
-      this.#editText(under?.t === 'text' ? under : {t: 'text', x, y: y - this.width * 5, s: 18 + this.width * 4, c: this.color, v: ''})
+      this.#editText(under?.t === 'text' && !under.lock ? under : {t: 'text', x, y: y - this.width * 5, s: 18 + this.width * 4, c: this.color, v: ''})
     } else this.#select(e, a)
     this.#redraw(2)
   }
 
   #select(e, a) {
-    const box = this.#selBox()
-    const pad = 6 / this.view.k
-    if (box && Math.hypot(a.x - box[2] - pad, a.y - box[3] - pad) < 16 / this.view.k) {
-      const items = [...this.#sel].map(id => this.store.get(id))
-      this.#action = {...a, type: 'scale', items, ox: box[0], oy: box[1], size: Math.hypot(a.x - box[0], a.y - box[1])}
-      return
+    const f = this.#selFrame()
+    if (f && !f.locked) {
+      const reach = (e.pointerType === 'touch' ? 24 : 13) / this.view.k
+      const corner = [2, 0, 1, 3].find(i => Math.hypot(a.x - f.corners[i][0], a.y - f.corners[i][1]) < reach)
+      const items = this.#selected()
+      if (corner === 2) {
+        this.#action = {...a, type: 'rotate', items, frame: f, turn: 0, from: Math.atan2(a.y - f.cy, a.x - f.cx)}
+        return
+      }
+      if (corner !== undefined) {
+        const [ox, oy] = f.inner[(corner + 2) % 4]
+        this.#action = {...a, type: 'scale', items, ox, oy, size: Math.hypot(a.x - ox, a.y - oy) || 1}
+        return
+      }
     }
-    const under = this.#hitAt(a.x, a.y)
+    const badge = this.#items().findLast(o => o.lock && Math.hypot(a.x - this.#lockSpot(o)[0], a.y - this.#lockSpot(o)[1]) < 14 / this.view.k)
+    const found = badge ?? this.#hitAt(a.x, a.y)
+    const under = found?.lock ? null : found
     if (under) {
       if (e.shiftKey) this.#sel.has(under.id) ? this.#sel.delete(under.id) : this.#sel.add(under.id)
       else if (!this.#sel.has(under.id)) this.#sel = new Set([under.id])
-      this.#action = {...a, type: 'drag', items: [...this.#sel].map(id => this.store.get(id))}
+      this.#action = {...a, type: 'drag', items: this.#selected().filter(o => !o.lock)}
     } else {
       if (!e.shiftKey) this.#sel.clear()
-      this.#action = {...a, type: 'marquee', x2: a.x, y2: a.y}
+      this.#action = {...a, type: 'marquee', x2: a.x, y2: a.y, locked: found?.id}
     }
   }
 
@@ -511,7 +742,7 @@ export class Board {
   }
 
   #eraseAt(x, y) {
-    const under = this.#items().filter(o => hit(o, x, y, 8 / this.view.k))
+    const under = this.#items().filter(o => !o.lock && hit(o, x, y, 8 / this.view.k))
     if (!under.length) return
     this.#action.gone.push(...under.map(o => [o.id, o]))
     this.store.remove(...under.map(o => o.id))
@@ -563,13 +794,22 @@ export class Board {
       const k = Math.max(0.05, Math.hypot(x - a.ox, y - a.oy) / a.size)
       this.#preview(a, a.items.map(o => moved(o, 0, 0, k, a.ox, a.oy)))
     }
+    if (a.type === 'rotate') {
+      let total = a.frame.r + Math.atan2(y - a.frame.cy, x - a.frame.cx) - a.from
+      // Рядом с прямым углом прилипает, с Shift идёт по 15 градусов.
+      const step = e.shiftKey ? Math.PI / 12 : Math.PI / 2
+      const near = Math.round(total / step) * step
+      if (e.shiftKey || Math.abs(total - near) < 0.05) total = near
+      a.turn = total - a.frame.r
+      this.#preview(a, a.items.map(o => rotated(o, a.frame.cx, a.frame.cy, a.turn)))
+    }
     if (a.type === 'marquee') Object.assign(a, {x2: x, y2: y})
     this.#redraw(2)
   }
 
   #preview(a, items) {
     a.now = items
-    this.store.put(...items)
+    this.store.put(...items.filter(o => !this.store.get(o.id)?.lock))
   }
 
   #up(e, cancelled = false) {
@@ -584,11 +824,12 @@ export class Board {
     if (a.type === 'shape' && Math.hypot(a.o.a[2] - a.o.a[0], a.o.a[3] - a.o.a[1]) * this.view.k > 4) this.#commit([a.o])
     if (a.type === 'erase' && a.gone.length) this.#record(a.gone, a.gone.map(([id]) => [id, undefined]))
     if (a.now) this.#record(a.items.map(o => [o.id, o]), a.now.map(o => [o.id, o]))
-    if (a.type === 'marquee') {
+    if (a.locked && Math.hypot(a.x2 - a.x, a.y2 - a.y) * this.view.k < 4) this.#sel = new Set([a.locked])
+    else if (a.type === 'marquee') {
       const [x1, y1, x2, y2] = [Math.min(a.x, a.x2), Math.min(a.y, a.y2), Math.max(a.x, a.x2), Math.max(a.y, a.y2)]
       for (const o of this.#items()) {
         const b = boxOf(o)
-        if (b[0] >= x1 && b[1] >= y1 && b[2] <= x2 && b[3] <= y2) this.#sel.add(o.id)
+        if (!o.lock && b[0] >= x1 && b[1] >= y1 && b[2] <= x2 && b[3] <= y2) this.#sel.add(o.id)
       }
     }
     this.#redraw(2)
@@ -598,7 +839,7 @@ export class Board {
     const a = this.#action
     this.#action = null
     if (a?.type === 'pen' && a.sent) this.send({i: {id: a.o.id, stop: 1}})
-    if (a?.now) this.store.put(...a.items)
+    if (a?.now) this.store.put(...a.items.filter(o => !this.store.get(o.id)?.lock))
     if (a?.gone?.length) this.#record(a.gone, a.gone.map(([id]) => [id, undefined]))
     this.#redraw(2)
   }
@@ -645,6 +886,10 @@ export class Board {
 
   forget(peerId) {
     this.#cursors.delete(peerId)
+    this.#people.delete(peerId)
+    this.#followers.delete(peerId)
+    if (this.#following === peerId) this.follow(null)
+    this.#renderFollows()
     this.#live.clear()
     this.#redraw(2)
   }
@@ -656,6 +901,7 @@ export class Board {
 
   #editAt(e) {
     const under = this.#hitAt(...this.#world(e))
+    if (under?.lock) return
     if (under?.t === 'text') { this.setTool('select'); this.#editText(under) }
   }
 
@@ -708,12 +954,13 @@ export class Board {
       if (e.code === 'KeyY') { this.redo(); return true }
       if (e.code === 'KeyA') {
         this.setTool('select')
-        this.#sel = new Set(this.#items().map(o => o.id))
+        this.#sel = new Set(this.#items().filter(o => !o.lock).map(o => o.id))
         return true
       }
       return false
     }
     if (e.code === 'Delete' || e.code === 'Backspace') { this.#drop([...this.#sel]); this.#sel.clear(); return true }
+    if (e.code === 'KeyK') { this.toggleLock(); return true }
     if (e.code === 'Escape') { this.#cancel(); this.#sel.clear(); return true }
     const tool = Object.entries(TOOLS).find(([, [key]]) => key && e.code === `Key${key}`)?.[0]
     if (tool) this.setTool(tool)

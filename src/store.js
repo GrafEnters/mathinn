@@ -45,10 +45,11 @@ export const onBoard = o => !['solid', 'turn', 'look', 'tab'].includes(o.t)
 export function cleanObject(raw) {
   if (!raw || typeof raw !== 'object' || !/^[\w-]{1,40}$/.test(raw.id)) return null
   const base = {id: raw.id, rev: num(raw.rev, 0, 1e12), by: str(raw.by, 64), z: num(raw.z, 0, 1e13)}
+  const extra = {...(num(raw.r) ? {r: num(raw.r, -7, 7)} : {}), ...(raw.lock ? {lock: 1} : {})}
   if (raw.del) return {...base, del: 1}
   if (!Object.hasOwn(CLEAN, raw.t)) return null
   const fields = CLEAN[raw.t](raw)
-  return fields && {...base, t: raw.t, ...fields}
+  return fields && {...base, t: raw.t, ...extra, ...fields}
 }
 
 const newer = (a, b) => !b || a.rev > b.rev || (a.rev === b.rev && a.by > b.by)
