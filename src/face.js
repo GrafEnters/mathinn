@@ -32,6 +32,17 @@ const mix = (hex, k) => '#' + [1, 3, 5].map(i => {
 }).join('')
 const n = v => v.toFixed(1)
 
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+const light = c => c.reduce((sum, v, i) => sum + (v / 255) ** 2.2 * [0.2126, 0.7152, 0.0722][i], 0)
+const far = (a, b) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]))
+/** Краски ложатся друг на друга и темнеют. Где на глазури пропали бы брови и очки, она печатается чистым цветом поверх теста. */
+function glazeOver(hot, dough) {
+  if (light(rgb(hot).map((v, i) => v * rgb(dough)[i] / 255)) > 0.15) return {color: hot, blend: ' class="ink"'}
+  let color = hot
+  while (light(rgb(color)) < 0.2) color = mix(color, 0.06)
+  return {color, blend: ''}
+}
+
 // ---------- Кисть ----------
 
 const noise = (seed, i) => { const v = Math.sin(seed * 127.1 + i * 311.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1 }
@@ -104,6 +115,7 @@ const TOPS = {
 function body(t, id) {
   const {cap, cup, hot, dough, slip: [sx, sy]} = t
   const colour = t.top.replaceAll('HOT', hot)
+  const glaze = glazeOver(hot, mix(dough, 0.12))
   return `<svg class="body" viewBox="-6 -22 212 220" aria-hidden="true"><defs>
     <pattern id="${id}p" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><circle cx="3" cy="3" r="1.7" fill="${hot}"/></pattern>
     <pattern id="${id}q" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-20)"><circle cx="2.5" cy="2.5" r="1.2" fill="${INK}"/></pattern>
@@ -112,11 +124,13 @@ function body(t, id) {
   <g filter="url(#${id}w)" stroke-linecap="round" stroke-linejoin="round">
     <path transform="translate(5 4)" fill="${PAPER}" d="${cup}${cap}"/>
     <g class="ink" transform="translate(${sx} ${sy})"><path d="${cup}" fill="${mix(hot, 0.3)}"/><path d="${cap}" fill="${mix(dough, 0.12)}"/></g>
-    <g class="ink" clip-path="url(#${id}c)"><path d="${t.glaze}" fill="${hot}" transform="translate(${-sx} ${-sy})"/><path d="M132 40C152 90 122 120 88 134h100V40z" fill="url(#${id}p)"/></g>
+    <g${glaze.blend} clip-path="url(#${id}c)"><path d="${t.glaze}" fill="${glaze.color}" transform="translate(${-sx} ${-sy})"/></g>
+    <g class="ink" clip-path="url(#${id}c)"><path d="M132 40C152 90 122 120 88 134h100V40z" fill="url(#${id}p)"/></g>
+    <ellipse clip-path="url(#${id}c)" cx="${n(t.at[0] + 48)}" cy="${n(t.at[1] + 2)}" rx="14" ry="10.5" fill="${mix(dough, 0.12)}"/>
     <path clip-path="url(#${id}d)" d="M112 120h50v70h-56z" fill="url(#${id}q)" opacity=".55"/>
-    <g fill="none" stroke="${INK}" stroke-width="4.5"><g transform="translate(${t.topAt}) scale(.86) rotate(${t.lean})">${colour}</g>
-      <path d="${cup}"/>${t.print}<path d="${cap}"/></g>
-    <path d="M58 66c5-9 12-15 21-18" fill="none" stroke="${PAPER}" stroke-width="6"/>
+    <path clip-path="url(#${id}c)" d="${t.shine}" fill="none" stroke="${PAPER}" stroke-width="5.5"/>
+    <g fill="none" stroke="${INK}" stroke-width="4.5"><g clip-path="url(#${id}d)">${t.print}</g><path d="${cup}"/><path d="${cap}"/>
+      <g transform="translate(${t.topAt}) scale(.86) rotate(${t.lean})">${colour}</g></g>
   </g></svg>`
 }
 
@@ -177,10 +191,10 @@ function mouthShape(t, now, seed) {
 }
 
 function nose(t, now, seed) {
-  const [x, y] = [t.at[0] + 5 + now.x * 0.7, t.at[1] - 3 + now.y * 0.5]
+  const [x, y] = [t.at[0] + 5 + now.x * 0.7, t.at[1] - 4 + now.y * 0.5]
   const shape = {
     round: ellipse(x, y, 8, 7, seed), button: ellipse(x, y, 5, 4.4, seed),
-    long: blob([[x - 3, y - 8], [x + 9, y - 7], [x + 17, y + 1], [x + 11, y + 7], [x - 2, y + 5]]),
+    long: blob([[x - 6, y - 7], [x + 5, y - 7], [x + 13, y], [x + 8, y + 6], [x - 5, y + 5]]),
     wedge: blob([[x - 2, y - 11], [x + 2, y - 11], [x + 11, y + 4], [x + 5, y + 7], [x - 6, y + 5]])
   }[t.nose]
   // Краска носа тоже напечатана мимо контура
@@ -188,7 +202,7 @@ function nose(t, now, seed) {
 }
 
 function cheeks(t, now, seed) {
-  const c = mix(t.hot, -0.08)
+  const c = t.hot === YELLOW ? ORANGE : mix(t.hot, -0.08) // жёлтый на тесте не виден
   return [-1, 1].map(side => {
     const [x, y] = [t.at[0] + side * 47, t.at[1] + 2]
     if (t.cheek === 'round' || now.joy > 0.5) return `<g opacity=".62">${fill(ellipse(x, y, 9 + now.joy * 2, 6 + now.joy, seed + side), c)}</g>`
@@ -226,10 +240,12 @@ export function drawFace(box, name) {
   const t = {
     seed, cap: CAPS[kind], cup: one(CUPS), print: one(PRINTS), glaze: one(GLAZES), top: one(Object.values(TOPS)),
     hot: one(INKS[seed % COLORS.length]), dough: one(DOUGHS), eyes: one(EYES), nose: one(NOSES), cheek: one(CHEEKS), teeth: one(TEETH),
-    slip: [one([-5, -4, 4]), one([2, 3, 4])], lean: Math.round(roll() * 16 - 8), topAt: [[102, 38], [100, 35], [100, 40], [100, 37], [108, 34]][kind].join(' '),
+    slip: [one([-5, -4, 4]), one([2, 3, 4])], lean: Math.round(roll() * 16 - 8), shine: ['M62 55c5-6 11-9 20-10', 'M54 60c5-9 12-14 21-17', 'M73 51c3-6 8-9 15-10', 'M69 49c4-5 9-8 16-8', 'M69 54c4-7 9-11 16-13'][kind], topAt: [[102, 38], [100, 35], [100, 40], [100, 37], [108, 34]][kind].join(' '),
     // Лицо у всех сидит чуть по-разному: ближе, шире, ниже.
     at: [97 + roll() * 6, 96 + roll() * 4], apart: 24 + roll() * 7, browWidth: 5.2 + roll() * 3.2, smile: 6 + roll() * 6, grin: roll() < 0.4
   }
+  // Тесто цвета плитки сливалось бы с ней: берём соседнее.
+  while (far(t.dough, COLORS[seed % COLORS.length]) < 35) t.dough = DOUGHS[(DOUGHS.indexOf(t.dough) + 1) % DOUGHS.length]
   const id = `f${crypto.randomUUID().slice(0, 8)}`
   // Имя в разметку не попадает: только заготовки, выбранные по хэшу.
   box.innerHTML = `<div class="face">${body(t, id)}<svg class="look" viewBox="-6 -22 212 220" aria-hidden="true"></svg></div>`
@@ -282,10 +298,10 @@ function tick() {
     let moving = face.level > 0
     for (const key in face.to) {
       const gap = face.to[key] - face.now[key]
-      if (Math.abs(gap) > 0.12) { face.now[key] += gap * 0.5; moving = true } else face.now[key] = face.to[key]
+      if (Math.abs(gap) > 0.12) { face.now[key] += gap * 0.62; moving = true } else face.now[key] = face.to[key]
     }
-    // Рисунок «дышит», как в рукодельной анимации: пока лицо живое, контур каждые четыре кадра наводят заново.
-    if (!still.matches && ++face.beat % 4 === 0) face.seed = face.seed % 3 + 1
+    // Рисунок «дышит», как в рукодельной анимации: пока лицо живое, контур каждые три кадра наводят заново.
+    if (!still.matches && ++face.beat % 3 === 0) face.seed = face.seed % 3 + 1
     paintFace(face)
     // Лицо успокоилось — рисование прекращается: молчащие маффины ничего не стоят.
     if (!moving) awake.delete(face)
@@ -294,8 +310,8 @@ function tick() {
 }
 function wake(face) {
   awake.add(face)
-  // 24 кадра, как в кино: чаще для рисованного не нужно.
-  ticker ??= setInterval(tick, 42)
+  // 16 кадров в секунду: для рисованного чаще не нужно.
+  ticker ??= setInterval(tick, 62)
 }
 
 export function openMouth(box, level) {
