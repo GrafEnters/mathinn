@@ -131,10 +131,10 @@ function eyeShape(t, now, side, seed) {
   const x = t.at[0] + side * t.apart + now.x
   const y = t.at[1] - 14 + (side > 0 ? -2 : 0) + now.y
   const shut = now.wink === side ? 1 : now.blink
-  const glasses = t.eyes === 'glasses' ? `<path fill="none" stroke="${INK}" stroke-width="3.5" d="${ellipse(x - now.x, y - now.y, 17, 16, 3 + side, 0.8)}"/>` : ''
+  const glasses = t.eyes === 'glasses' ? `<path fill="none" stroke="${INK}" stroke-width="4.2" d="${ellipse(x - now.x, y - now.y, 17, 16, 3 + side, 0.8)}"/>` : ''
   const lash = t.eyes === 'lash' ? fill(brush(bend([x + side * 5, y - 6], [x + side * 10, y - 9], [x + side * 13, y - 14], 4), 3.4, seed)) + fill(brush(bend([x + side * 6, y - 1], [x + side * 12, y - 2], [x + side * 15, y - 5], 4), 3, seed + 1)) : ''
-  if (now.joy > 0.5) return glasses + fill(brush(bend([x - 10, y + 5], [x, y - 13], [x + 10, y + 5]), 5.4, seed))
-  if (shut > 0.5) return glasses + fill(brush(bend([x - 9, y], [x, y + 5], [x + 9, y - 1]), 4.8, seed))
+  if (now.joy > 0.5) return glasses + fill(brush(bend([x - 10, y + 5], [x, y - 13], [x + 10, y + 5]), 6, seed))
+  if (shut > 0.5) return glasses + fill(brush(bend([x - 9, y], [x, y + 5], [x + 9, y - 1]), 5.6, seed))
   const wide = 1 + now.wow * 0.25
   const squash = 1 - now.squint * 0.45
   if (t.eyes === 'ring' || (t.eyes === 'odd' && side < 0)) {
@@ -153,7 +153,7 @@ function mouthShape(t, now, seed) {
   const upper = bend(a, [cx, cy + smile * 1.1 - open * 0.15], b, 10)
   if (open < 1.5) {
     const tick = (p, side) => fill(brush(bend([p[0] - side * 1, p[1] - 4], [p[0] + side * 3.5, p[1] - 1], [p[0] + side * 2, p[1] + 4], 4), 3.2, seed + side))
-    return fill(brush(upper, 5.2, seed)) + (smile > 3 ? tick(a, -1) + tick(b, 1) : '')
+    return fill(brush(upper, 6, seed)) + (smile > 3 ? tick(a, -1) + tick(b, 1) : '')
   }
   const drop = i => Math.sin(Math.PI * i / 10) ** 0.62
   const lower = upper.map(([x, y], i) => [x + (cx - x) * 0.08, y + drop(i) * (open * 1.15)])
@@ -184,7 +184,7 @@ function nose(t, now, seed) {
     wedge: blob([[x - 2, y - 11], [x + 2, y - 11], [x + 11, y + 4], [x + 5, y + 7], [x - 6, y + 5]])
   }[t.nose]
   // Краска носа тоже напечатана мимо контура
-  return `<path fill="${t.hot}" transform="translate(1.6 1.6)" d="${shape}"/><path fill="none" stroke="${INK}" stroke-width="3.4" stroke-linejoin="round" d="${shape}"/>`
+  return `<path fill="${t.hot}" transform="translate(1.6 1.6)" d="${shape}"/><path fill="none" stroke="${INK}" stroke-width="4.2" stroke-linejoin="round" d="${shape}"/>`
 }
 
 function cheeks(t, now, seed) {
@@ -198,6 +198,7 @@ function cheeks(t, now, seed) {
   }).join('')
 }
 
+// Край линий рвёт тот же фильтр, что и у тела: лицо и кекс нарисованы одной кистью.
 function paintFace(face) {
   const {t, now, seed} = face
   const brow = (side, up, tilt) => {
@@ -206,11 +207,11 @@ function paintFace(face) {
     return fill(brush(bend([x - 11, y + 2 - lean], [x, y - 7], [x + 11, y + lean + (side > 0 ? 1 : 0)], 6), t.browWidth, seed + side + 20))
   }
   const stitch = [t.at[0], t.at[1] + 11]
-  const stitches = fill(brush([[-23, 1], [-8, -1], [8, 1], [24, -2]].map(([x, y]) => [stitch[0] + x, stitch[1] + y]), 4.4, 3))
+  const stitches = fill(brush([[-23, 1], [-8, -1], [8, 1], [24, -2]].map(([x, y]) => [stitch[0] + x, stitch[1] + y]), 5, 3))
     + [-16, -6, 5, 15].map((x, i) => fill(brush([[stitch[0] + x - 2, stitch[1] - 7], [stitch[0] + x, stitch[1]], [stitch[0] + x + 2, stitch[1] + 6]], 3.4, i))).join('')
-  const asleep = [-1, 1].map(side => { const [x, y] = [t.at[0] + side * t.apart, t.at[1] - 13]; return fill(brush(bend([x - 11, y - 1], [x, y + 9], [x + 11, y - 2]), 5, side + 5)) }).join('')
-  face.svg.innerHTML = `${cheeks(t, now, 1)}<g class="eyes">${eyeShape(t, now, -1, seed)}${eyeShape(t, now, 1, seed + 3)}</g><g class="closed">${asleep}</g>
-    ${brow(-1, now.left, now.tilt)}${brow(1, now.right, now.tilt)}<g class="mouth">${mouthShape(t, now, seed)}</g><g class="zip">${stitches}</g>${nose(t, now, 2)}`
+  const asleep = [-1, 1].map(side => { const [x, y] = [t.at[0] + side * t.apart, t.at[1] - 13]; return fill(brush(bend([x - 11, y - 1], [x, y + 9], [x + 11, y - 2]), 5.8, side + 5)) }).join('')
+  face.svg.innerHTML = `<g filter="url(#${face.id}w)">${cheeks(t, now, 1)}<g class="eyes">${eyeShape(t, now, -1, seed)}${eyeShape(t, now, 1, seed + 3)}</g><g class="closed">${asleep}</g>
+    ${brow(-1, now.left, now.tilt)}${brow(1, now.right, now.tilt)}<g class="mouth">${mouthShape(t, now, seed)}</g><g class="zip">${stitches}</g>${nose(t, now, 2)}</g>`
   // Тело пружинит от голоса. Это только сдвиг готовой картинки, печать заново не считается.
   face.whole.style.transform = `rotate(${n(now.sway)}deg) scale(${(1 - now.bounce * 0.02).toFixed(3)}, ${(1 + now.bounce * 0.035).toFixed(3)})`
 }
@@ -227,13 +228,13 @@ export function drawFace(box, name) {
     hot: one(INKS[seed % COLORS.length]), dough: one(DOUGHS), eyes: one(EYES), nose: one(NOSES), cheek: one(CHEEKS), teeth: one(TEETH),
     slip: [one([-5, -4, 4]), one([2, 3, 4])], lean: Math.round(roll() * 16 - 8), topAt: [[102, 38], [100, 35], [100, 40], [100, 37], [108, 34]][kind].join(' '),
     // Лицо у всех сидит чуть по-разному: ближе, шире, ниже.
-    at: [97 + roll() * 6, 96 + roll() * 4], apart: 24 + roll() * 7, browWidth: 4.5 + roll() * 3.5, smile: 6 + roll() * 6, grin: roll() < 0.4
+    at: [97 + roll() * 6, 96 + roll() * 4], apart: 24 + roll() * 7, browWidth: 5.2 + roll() * 3.2, smile: 6 + roll() * 6, grin: roll() < 0.4
   }
   const id = `f${crypto.randomUUID().slice(0, 8)}`
   // Имя в разметку не попадает: только заготовки, выбранные по хэшу.
   box.innerHTML = `<div class="face">${body(t, id)}<svg class="look" viewBox="-6 -22 212 220" aria-hidden="true"></svg></div>`
   const rest = {open: 0, wide: 23, smile: t.smile, joy: 0, wow: 0, squint: 0, left: 0, right: 0, tilt: 0, x: 0, y: 0, sway: 0, bounce: 0}
-  box.face = {t, box, whole: box.firstElementChild, svg: box.querySelector('.look'), now: {...rest, blink: 0, wink: 0}, to: {...rest}, seed: 1, feel: 'calm', level: 0, beat: 0}
+  box.face = {t, id, box, whole: box.firstElementChild, svg: box.querySelector('.look'), now: {...rest, blink: 0, wink: 0}, to: {...rest}, seed: 1, feel: 'calm', level: 0, beat: 0}
   paintFace(box.face)
 }
 
