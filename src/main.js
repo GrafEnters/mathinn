@@ -7,6 +7,7 @@ import {checkNetwork, linkStats} from './diag.js'
 import {cheer, colorOf, drawFace, lookAt, openMouth} from './face.js'
 import {burst, icon} from './icons.js'
 import {Lesson} from './lesson.js'
+import {findOldLessons, forget, hasWork, pastLesson, pastLessons, remember, when} from './past.js'
 import {codecOrder} from './codecs.js'
 import {setTrackProfile} from './rtc.js'
 import {addSound, builtinSounds, removeSound, savedSounds} from './sounds.js'
@@ -69,6 +70,7 @@ function readLink() {
 }
 
 let link = readLink()
+let fresh = false // комната создана сейчас, а не открыта по ссылке
 const turnServer = () => settings.turn ?? link.turn ?? null
 
 function inviteUrl() {
@@ -414,6 +416,9 @@ function listen() {
     engine.chime(true)
     setTimeout(measure, 1000)
     note(`${peer.state.name} на уроке`)
+    // Список помнит, с кем был урок: по имени его проще узнать, чем по дате.
+    const people = pastLesson(link.room)?.people ?? []
+    remember(link.room, {people: [peer.state.name, ...people.filter(n => n !== peer.state.name)].slice(0, 4)})
   })
   const person = peer => ({id: peer.id, name: peer.state.name, color: colorOf(peer.state.name)})
   on('state', ({peer}) => {
@@ -505,7 +510,8 @@ async function enter(event) {
   try {
     save({name})
     link = readLink()
-    if (!link.room) {
+    fresh = !link.room
+    if (fresh) {
       link.room = newRoom()
       history.replaceState(null, '', `#${link.room}`)
     }
@@ -530,6 +536,7 @@ async function enter(event) {
     const debug = new URLSearchParams(location.search)
     mesh = new Mesh({room: link.room, state: me, turn: turnServer(), relayOnly: settings.relayOnly, only: debug.get('net')})
     if (debug.has('debug')) Object.assign(window, {mathinn: {mesh, engine, lesson}})
+    remember(link.room, {at: Date.now(), hash: location.hash.slice(1) || link.room})
     listen()
     mesh.publish('mic', engine.out.stream)
     makeTile('me', {kind: 'cam', self: true})
@@ -571,7 +578,13 @@ async function keepAwake() {
   }
 }
 
+/** Урок создали, но никого не звали и ничего не начертили: в списке он только мешал бы */
+function dropEmpty() {
+  if (fresh && lesson && !$('invite').classList.contains('calm') && !hasWork(lesson.store.all())) forget(link.room)
+}
+
 async function leave() {
+  dropEmpty()
   timers.forEach(clearInterval)
   timers = []
   for (const kind of ['cam', 'screen']) mesh?.streams.get(kind)?.getTracks().forEach(t => t.stop())
@@ -601,9 +614,71 @@ function renderLobby() {
   $('name').value ||= settings.name
   renderMyFace()
   $('enter').textContent = link.room ? 'Войти на урок' : 'Создать урок'
-  $('lobby-text').textContent = link.room
-    ? 'Тебя ждут на уроке. Войди, и браузер попросит доступ к микрофону.'
-    : 'Уроки математики один на один. Создай комнату и отправь ученику ссылку.'
+  const known = link.room && pastLesson(link.room)
+  $('lobby-text').textContent = known
+    ? `${titleOf(known)}. Войди, и урок продолжится с того же места.`
+    : link.room
+      ? 'Тебя ждут на уроке. Войди, и браузер попросит доступ к микрофону.'
+      : 'Уроки математики один на один. Создай комнату и отправь ученику ссылку.'
+  renderPast()
+}
+
+// ---------- Прошлые уроки ----------
+
+const titleOf = past => past.title || past.people.join(', ') || 'Урок без названия'
+
+function renderPast() {
+  const list = pastLessons()
+  $('past').hidden = Boolean(link.room) || !list.length
+  $('all-lessons').hidden = !link.room || !list.length
+  $('past-list').replaceChildren(...list.map(pastRow))
+}
+
+function pastRow(past) {
+  const row = el('li')
+  const show = () => {
+    const open = el('button', {type: 'button', className: 'open', title: 'Войти на этот урок'}, el('b', {textContent: titleOf(past)}), el('small', {textContent: when(past.at)}))
+    open.onclick = () => {
+      if ($('enter').disabled || !$('join').reportValidity()) return
+      // «Назад» в браузере вернёт к списку.
+      history.pushState(null, '', `#${past.hash}`)
+      $('join').requestSubmit()
+    }
+    const rename = el('button', {type: 'button', className: 'rename', title: 'Подписать', ariaLabel: `Подписать: ${titleOf(past)}`})
+    rename.innerHTML = '<svg><use href="#i-pen"/></svg>'
+    rename.onclick = edit
+    row.replaceChildren(open, rename)
+    return rename
+  }
+  const edit = () => {
+    const input = el('input', {value: past.title, maxLength: 60, placeholder: past.people.join(', ') || 'Например, Петя, 8 класс', ariaLabel: 'Название урока'})
+    const store = () => {
+      past.title = input.value.trim()
+      if (pastLesson(past.room)) remember(past.room, {title: past.title})
+    }
+    const finish = () => { store(); show().focus() }
+    input.onkeydown = event => {
+      if (event.key === 'Enter') { event.preventDefault(); finish() }
+      if (event.key === 'Escape') {
+        input.onchange = null // исчезая, поле иначе сохранило бы отменённое
+        show().focus()
+      }
+    }
+    // Ткнули мимо — название всё равно сохранится.
+    input.onchange = store
+    const ready = el('button', {type: 'button', className: 'primary', textContent: 'Готово'})
+    ready.onclick = finish
+    const remove = el('button', {type: 'button', className: 'plain', textContent: 'Убрать из списка'})
+    remove.onclick = () => {
+      if (!confirm(`Убрать «${titleOf(past)}» из списка? Вернуться на этот урок можно будет только по ссылке-приглашению.`)) return
+      forget(past.room)
+      renderPast()
+    }
+    row.replaceChildren(el('div', {className: 'naming'}, input, ready, remove))
+    input.focus()
+  }
+  show()
+  return row
 }
 
 // ---------- Чат ----------
@@ -813,6 +888,7 @@ $('lobby').onpointermove = event => {
   lookAt($('my-face'), dx / far, dy / far)
 }
 $('b-leave').onclick = leave
+$('all-lessons').onclick = () => { history.pushState(null, '', location.pathname + location.search); renderLobby() }
 // Логотип ведёт на чистую страницу. Кнопка «Назад» в браузере вернёт прежнюю комнату.
 $('home').onclick = () => {
   history.pushState(null, '', location.pathname + location.search)
@@ -923,7 +999,8 @@ document.addEventListener('visibilitychange', () => {
   else if (!me.watching) update({watching: true})
 })
 navigator.mediaDevices?.addEventListener?.('devicechange', () => $('settings').open && fillDevices())
-addEventListener('pagehide', () => { lesson?.save(); mesh?.leave() })
+addEventListener('pagehide', () => { dropEmpty(); lesson?.save(); mesh?.leave() })
 addEventListener('beforeunload', event => { if (mesh?.peers.size) event.preventDefault() })
 
 renderLobby()
+findOldLessons().then(found => found && !mesh && renderPast())

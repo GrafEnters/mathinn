@@ -140,7 +140,7 @@ function eyeShape(t, now, side, seed) {
   if (t.eyes === 'ring' || (t.eyes === 'odd' && side < 0)) {
     const r = 12.5 * wide
     return fill(ellipse(x - now.x, y - now.y, r + 3, (r + 3) * squash, seed)) + fill(ellipse(x - now.x, y - now.y, r - 0.6, (r - 0.6) * squash, seed + 2), PAPER)
-      + fill(ellipse(x + now.x * 0.35, y + now.y * 0.35, 5.6, 6.6 * squash, seed + 4))
+      + fill(ellipse(x + now.x * 0.1, y + now.y * 0.1, 5.6, 6.6 * squash, seed + 4))
   }
   const [rx, ry] = {dot: [5.4, 5.8], odd: [4.8, 6]}[t.eyes] ?? [5, 9]
   return glasses + fill(ellipse(x, y, rx * wide, ry * wide * squash, seed)) + fill(ellipse(x + 1.6, y - ry * 0.4 * squash, 1.6, 2 * squash, seed + 2, 0.2), PAPER) + lash

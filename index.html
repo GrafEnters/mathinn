@@ -20,6 +20,7 @@
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
   <symbol id="i-exit" viewBox="0 0 24 24"><path d="M3 14c5-5 13-5 18 0l-3 3-4-2v-3a9 9 0 0 0-4 0v3l-4 2z"/></symbol>
   <symbol id="i-invite" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6M19 7v6M16 10h6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 1-5L16 4l4 4L9 19zM13 7l4 4"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
 </svg>
 
@@ -32,6 +33,11 @@
       <input id="name" maxlength="24" autocomplete="nickname" required>
     </label>
     <button class="primary" id="enter">Создать урок</button>
+    <button type="button" class="plain" id="all-lessons" hidden>Все мои уроки</button>
+    <section id="past" hidden>
+      <h2>Прошлые уроки</h2>
+      <ul id="past-list"></ul>
+    </section>
     <div class="row">
       <button type="button" class="plain" data-open="settings">Звук и устройства</button>
       <button type="button" class="plain" data-open="link">Проверка связи</button>

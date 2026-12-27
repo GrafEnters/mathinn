@@ -40,6 +40,11 @@ const audit = () => {
     const q = tile.getBoundingClientRect()
     if (tile.checkVisibility({visibilityProperty: true}) && tools.some(r => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 3 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 3)) bad.add('лицо закрывает инструменты')
   }
+  const lobby = document.querySelector('#lobby')
+  if (lobby.checkVisibility()) {
+    lobby.scrollTop = 0
+    if (document.querySelector('.bubble').getBoundingClientRect().top < 0) bad.add('до верха формы не долистать')
+  }
   if (document.documentElement.scrollWidth > innerWidth) bad.add('прокрутка вбок')
   return [...bad]
 }
@@ -59,6 +64,16 @@ try {
     await page.goto(`http://localhost:${port}/?debug&net=mqtt`)
     await page.fill('#name', 'Константин')
     await look('вход')
+    await page.evaluate(() => localStorage.setItem('mathinn-lessons', JSON.stringify(['Петя, 8 класс, подготовка к олимпиаде', '', 'Маша', '', 'Геометрия', 'Дроби'].map((title, i) => {
+      const room = `${i}`.repeat(8) + '.' + `${i}`.repeat(24)
+      return {room, hash: room, title, people: i === 1 ? ['Боря'] : [], at: Date.now() - i * 9e7}
+    }))))
+    await page.reload()
+    await page.fill('#name', 'Константин')
+    await look('прошлые')
+    await page.click('#past-list .rename')
+    await look('название')
+    await page.keyboard.press('Escape')
     await page.click('[data-open=settings]')
     await look('настройки')
     await page.click('#settings button[value=""]')
