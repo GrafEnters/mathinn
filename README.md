@@ -59,6 +59,7 @@ npm run build
 npm run test:lesson   # урок между двумя браузерами: доска и фигуры
 npm run test:together # слежение, замочек, поворот
 npm run test:call     # голос, камера, экран, обрыв связи
+npm run test:screens  # телефоны, лежачие и огромные экраны
 ```
 
 Пуш в `main` публикует сайт через GitHub Actions (Settings → Pages → Source: GitHub Actions).

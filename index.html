@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#2d1470">
@@ -19,6 +19,7 @@
   <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
   <symbol id="i-exit" viewBox="0 0 24 24"><path d="M3 14c5-5 13-5 18 0l-3 3-4-2v-3a9 9 0 0 0-4 0v3l-4 2z"/></symbol>
+  <symbol id="i-invite" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6M19 7v6M16 10h6"/></symbol>
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
 </svg>
 
@@ -41,14 +42,14 @@
 
 <main id="call" hidden>
   <header>
-    <strong>Mathinn</strong>
+    <button class="logo" id="home" title="На главную" aria-label="Mathinn, на главную"><img src="./favicon.svg" alt=""><span>Mathinn</span></button>
     <button class="status" data-open="link" id="status">Ждём второго</button>
     <div id="tabs" role="tablist">
       <button role="tab" data-tab="board">Доска</button>
       <button role="tab" data-tab="solid">Фигуры</button>
       <button role="tab" data-tab="screen" id="tab-screen" hidden>Экран</button>
     </div>
-    <button class="invite" id="invite">Скопировать приглашение</button>
+    <button class="invite" id="invite" title="Скопировать приглашение" aria-label="Скопировать приглашение"><svg><use href="#i-invite"/></svg><span class="long">Скопировать приглашение</span><span class="short">Пригласить</span></button>
   </header>
 
   <section id="work">

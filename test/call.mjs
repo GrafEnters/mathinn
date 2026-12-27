@@ -58,7 +58,10 @@ try {
   await a.click('#enter')
   await a.waitForSelector('#call:not([hidden])')
   await a.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text } })
+  const calm = () => document.querySelector('#invite').classList.contains('calm')
+  check('в новой комнате приглашение яркое', !await a.evaluate(calm))
   await a.click('#invite')
+  check('после нажатия приглушённое', await a.evaluate(calm))
   const hash = new URL(await a.evaluate(() => window.copied)).hash
   const b = await open(browsers[1], 'Боря', base + hash)
   check('по ссылке кнопка «Войти»', await b.textContent('#enter') === 'Войти на урок')
@@ -148,7 +151,7 @@ try {
   const best = await a.evaluate(async () => (await navigator.mediaCapabilities.encodingInfo({type: 'webrtc', video: {contentType: 'video/H265;level-id=156;profile-id=1;tier-flag=0;tx-mode=SRST', width: 1920, height: 1080, framerate: 60, bitrate: 6e6}})).powerEfficient ? 'video/H265' : 'video/H264')
   const big = await screenOut()
   check('видео идёт лучшим кодеком', big.codec === best, `${big.codec} ${big.height}p`)
-  await b.setViewportSize({width: 900, height: 420})
+  await b.setViewportSize({width: 500, height: 420})
   await b.waitForTimeout(3500)
   // Пока кодировщик пересоздаётся под новый размер, высоты в отчёте нет.
   let small = await screenOut()
@@ -226,6 +229,14 @@ try {
   await a.screenshot({path: `${OUT}/three.png`})
   await c.click('#b-leave')
   check('выход виден остальным', await until(a, () => globalThis.mathinn?.mesh.peers.size === 1, null, 15_000))
+  check('у вошедшего по ссылке приглашение приглушённое', await b.evaluate(calm))
+
+  // Логотип: на страницу создания, «Назад» возвращает к той же комнате.
+  await b.click('#home')
+  check('логотип ведёт на создание', await until(b, () => !document.querySelector('#lobby').hidden && !location.hash && document.querySelector('#enter').textContent === 'Создать урок'))
+  check('второй видит, что ушёл', await until(a, () => globalThis.mathinn?.mesh.peers.size === 0, null, 15_000))
+  await b.goBack()
+  check('«Назад» возвращает ссылку', await until(b, room => location.hash === room && document.querySelector('#enter').textContent !== 'Создать урок', hash, 5000))
 } catch (error) {
   console.log('FAIL', error.message)
   failed++
