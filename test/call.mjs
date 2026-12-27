@@ -2,8 +2,10 @@
 // npm run build && npm run test:call  обе сети сразу
 // NET=mqtt npm run test:call                только одна сеть
 // SITE=https://адрес/ npm run test:call        опубликованная страница
+// VOICE=речь.wav npm run test:call           вместо писка в микрофоне запись речи
 // TURN=turn:адрес,логин,пароль npm run test:call   только через ретранслятор
 import {mkdir} from 'node:fs/promises'
+import {resolve} from 'node:path'
 import {chromium} from 'playwright-core'
 import {preview} from 'vite'
 
@@ -15,7 +17,7 @@ const query = `?debug${process.env.NET ? `&net=${process.env.NET}` : ''}`
 const base = `${process.env.SITE ?? `http://localhost:${port}/`}${query}`
 const launch = () => chromium.launch({
   channel: process.env.CHANNEL ?? 'chrome',
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required', '--mute-audio']
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...(process.env.VOICE ? [`--use-file-for-fake-audio-capture=${resolve(process.env.VOICE)}`] : [])]
 })
 const browsers = [await launch(), await launch()]
 let failed = 0
@@ -111,7 +113,7 @@ try {
     }).concat(pc.getSenders().filter(s => s.track).map(s => `${s.track.kind} maxBitrate=${s.getParameters().encodings[0]?.maxBitrate}`))
   })
   console.log('     ' + codecs.join('\n     '))
-  check('звук в стерео', codecs.some(c => c.includes('stereo=1')))
+  check('звук игры в стерео, голос экономный', codecs.some(c => /stereo=1.*usedtx=0/.test(c)) && codecs.some(c => /stereo=0.*usedtx=1/.test(c)) && codecs.includes('audio maxBitrate=40000'))
 
   const range = b.locator('.tile:not(.self):not(.screen) input[type=range]')
   await range.evaluate(r => { r.value = 1.5; r.oninput() })
@@ -134,6 +136,64 @@ try {
   check('свернул вкладку, видео не шлётся', await until(a, `!(${active})()`, null, 9000))
   await b.evaluate(hide, false)
   check('развернул, видео снова идёт', await until(a, active, null, 5000))
+
+  // Видео: лучший кодек, размер под окно друга, запасной кодек при отказе видеокарты.
+  const screenOut = () => a.evaluate(async () => {
+    const {mesh} = mathinn
+    const sender = mesh.connection([...mesh.peers.values()][0]).getSenders().find(s => s.track === mesh.streams.get('screen').getVideoTracks()[0])
+    const report = await sender.getStats()
+    const out = [...report.values()].find(s => s.type === 'outbound-rtp')
+    return {codec: report.get(out.codecId)?.mimeType, height: out.frameHeight, scale: sender.getParameters().encodings[0].scaleResolutionDownBy}
+  })
+  const best = await a.evaluate(async () => (await navigator.mediaCapabilities.encodingInfo({type: 'webrtc', video: {contentType: 'video/H265;level-id=156;profile-id=1;tier-flag=0;tx-mode=SRST', width: 1920, height: 1080, framerate: 60, bitrate: 6e6}})).powerEfficient ? 'video/H265' : 'video/H264')
+  const big = await screenOut()
+  check('видео идёт лучшим кодеком', big.codec === best, `${big.codec} ${big.height}p`)
+  await b.setViewportSize({width: 900, height: 420})
+  await b.waitForTimeout(3500)
+  // Пока кодировщик пересоздаётся под новый размер, высоты в отчёте нет.
+  let small = await screenOut()
+  for (let i = 0; i < 10 && !small.height; i++) { await b.waitForTimeout(500); small = await screenOut() }
+  check('маленькое окно у друга, маленький кадр', small.height < big.height && small.scale > big.scale, `${big.height}p -> ${small.height}p`)
+  const shown = await b.evaluate(() => { const v = document.querySelector('.tile.screen video'); return [Math.min(v.clientHeight, v.clientWidth * v.videoHeight / v.videoWidth), v.videoHeight] })
+  check('но не мельче окна', shown[1] >= shown[0] * 0.95, shown.map(Math.round).join(' и '))
+  await b.setViewportSize({width: 1280, height: 800})
+  await a.evaluate(() => {
+    const {mesh} = mathinn
+    const sender = mesh.connection([...mesh.peers.values()][0]).getSenders().find(s => s.track === mesh.streams.get('screen').getVideoTracks()[0])
+    let frames = 0
+    window.realStats = sender.getStats.bind(sender)
+    sender.getStats = async () => new Map([[1, {type: 'media-source', frames: frames += 60}], [2, {type: 'outbound-rtp', framesEncoded: 5}]])
+    setTimeout(() => { delete sender.getStats }, 5600)
+  })
+  await a.waitForTimeout(8000)
+  const spare = await screenOut()
+  check('кодировщик замер, взяли запасной', spare.codec !== big.codec || best === 'video/H264', `${big.codec} -> ${spare.codec}`)
+  const time = () => document.querySelector('.tile.screen video').getVideoPlaybackQuality().totalVideoFrames
+  const before = await b.evaluate(time)
+  await b.waitForTimeout(1500)
+  check('и картинка идёт', await b.evaluate(time) > before)
+
+  // Ушёл с вкладки «Экран» на доску: экран ему не шлём, вернулся: снова идёт.
+  const sending = () => { const {mesh} = mathinn; return mesh.connection([...mesh.peers.values()][0]).getSenders().find(s => s.track === mesh.streams.get('screen').getVideoTracks()[0]).getParameters().encodings[0].active }
+  await b.click('[data-tab=board]')
+  check('собеседник на доске, экран не шлётся', await until(a, `!(${sending})()`, null, 5000))
+  await b.waitForTimeout(1500)
+  const paused = await b.evaluate(time)
+  await b.waitForTimeout(1500)
+  check('и кадры правда не идут', await b.evaluate(time) === paused)
+  const back = Date.now()
+  await b.click('[data-tab=screen]')
+  check('вернулся, экран снова идёт', await until(b, `(${time})() > ${paused}`, null, 5000), `${Date.now() - back} мс`)
+
+  await b.click('button[data-open=settings]:visible')
+  await b.selectOption('#s-noise', 'ai')
+  await b.screenshot({path: `${OUT}/settings.png`})
+  await b.click('#s-save')
+  check('нейросеть включается', await until(b, () => performance.getEntriesByType('resource').some(e => /rnnoise.*wasm/.test(e.name)) && mathinn.engine.micStream?.getAudioTracks()[0].getSettings().noiseSuppression === false, null, 9000))
+  // Писк фальшивого микрофона она вырезает как шум, поэтому речь проверяем только с записью: VOICE=речь.wav
+  const heard = () => { const {mesh, engine} = mathinn; return engine.level(`${[...mesh.peers.keys()][0]}:mic`) > 0.01 }
+  if (process.env.VOICE) check('речь через нейросеть проходит', await until(a, heard))
+  check('связь чистая, запас снят', await until(a, () => { const {mesh} = mathinn; return mesh.connection([...mesh.peers.values()][0]).spare.depth === 0 }))
 
   await a.click('#b-screen')
   check('экран убирается', await until(b, () => !document.querySelector('.tile.screen')))

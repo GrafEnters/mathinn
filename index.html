@@ -104,7 +104,11 @@
     <label>Микрофон <select id="s-mic"></select></label>
     <label>Камера <select id="s-cam"></select></label>
     <label id="s-out-box">Куда выводить звук <select id="s-out"></select></label>
-    <label class="check"><input type="checkbox" id="s-noise"> Убирать шум</label>
+    <label>Шум вокруг <select id="s-noise">
+      <option value="browser">Убирает браузер</option>
+      <option value="ai">Убирает нейросеть, сильнее (проба)</option>
+      <option value="off">Не убирать</option>
+    </select></label>
     <label class="check"><input type="checkbox" id="s-echo"> Убирать эхо</label>
     <label class="check"><input type="checkbox" id="s-gain"> Выравнивать громкость голоса</label>
     <details id="s-more">

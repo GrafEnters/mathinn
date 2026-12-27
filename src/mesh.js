@@ -16,7 +16,8 @@ const cleanState = raw => ({
   deaf: Boolean(raw?.deaf),
   cam: Boolean(raw?.cam),
   screen: Boolean(raw?.screen),
-  watching: raw?.watching !== false
+  watching: raw?.watching !== false,
+  views: raw?.views && typeof raw.views === 'object' ? raw.views : {}
 })
 
 /**
@@ -124,9 +125,10 @@ export class Mesh extends EventTarget {
     }
     this.#owners.set(key, id)
     peer.links.set(net, peerId)
-    const watchingChanged = peer.state.watching !== state.watching
+    const wish = s => JSON.stringify([s.watching, s.views[this.id]])
+    const changed = wish(peer.state) !== wish(state)
     peer.state = state
-    if (watchingChanged) this.retune(peer)
+    if (changed) this.retune(peer)
     this.#emit(isNew ? 'join' : 'state', {peer})
     if (!peer.active) this.#activate(peer, net)
     for (const [kind, stream] of Object.entries(this.#early.get(key) ?? {})) {
@@ -179,8 +181,21 @@ export class Mesh extends EventTarget {
 
   retune(peer) {
     for (const p of peer ? [peer] : this.peers.values()) {
-      this.connection(p)?.getSenders().forEach(sender => applyProfile(sender, !p.state.watching))
+      // Друг сообщает, какой высоты наши картинки у него на экране: больше слать незачем.
+      const view = p.state.views[this.id]
+      const shown = kind => (Number.isFinite(view?.[kind]) ? Math.min(4320, Math.max(1, view[kind])) : 0)
+      const screen = this.streams.get('screen')?.getVideoTracks()[0]
+      this.connection(p)?.getSenders().forEach(sender => {
+        const kind = sender.track && sender.track === screen ? 'screen' : 'cam'
+        // Ноль: собеседник сейчас на другой вкладке урока и картинку не видит.
+        applyProfile(sender, {paused: !p.state.watching || view?.[kind] === 0, height: shown(kind)})
+      })
     }
+  }
+
+  /** Запас от потерь у голоса. Работает и в свёрнутой вкладке. */
+  adapt() {
+    for (const peer of this.peers.values()) this.connection(peer)?.adapt?.().catch(() => {})
   }
 
   publish(kind, stream) {

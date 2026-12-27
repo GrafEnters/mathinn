@@ -7,6 +7,7 @@ import {checkNetwork, linkStats} from './diag.js'
 import {colorOf, drawFace, openMouth} from './face.js'
 import {burst, icon} from './icons.js'
 import {Lesson} from './lesson.js'
+import {codecOrder} from './codecs.js'
 import {setTrackProfile} from './rtc.js'
 import {addSound, builtinSounds, removeSound, savedSounds} from './sounds.js'
 
@@ -138,6 +139,10 @@ function makeTile(key, {kind, self}) {
   full.hidden = true
   controls.append(full)
   controls.ondblclick = event => event.stopPropagation()
+  if (!self) {
+    sizes.observe(video)
+    video.onresize = shareViews
+  }
   root.append(video, avatar, el('div', {className: 'who'}, title, note), controls)
   root.ondblclick = () => { if (!full.hidden) full.click() }
   tiles.set(key, tile)
@@ -149,10 +154,12 @@ function makeTile(key, {kind, self}) {
 function dropTile(key) {
   const tile = tiles.get(key)
   if (!tile) return
+  sizes.unobserve(tile.video)
   tile.video.srcObject = null
   tile.root.remove()
   tiles.delete(key)
   layout()
+  if (!tile.self) shareViews()
 }
 
 function showVideo(tile, stream) {
@@ -178,6 +185,36 @@ function mood(tile, {muted, deaf}) {
 
 function layout() {
   lesson?.setScreen([...tiles.values()].some(t => t.kind === 'screen' && !t.self))
+}
+
+/** Рассказываем собеседнику, какого размера его картинки у нас, чтобы он не слал лишнего. */
+let viewTimer
+const sizes = new ResizeObserver(entries => {
+  clearTimeout(viewTimer)
+  // Вернулись на вкладку с экраном: просим картинку сразу, а не ждём конца перетаскивания.
+  const back = entries.some(e => e.target.clientHeight && viewOf(e.target) === 0)
+  viewTimer = setTimeout(shareViews, back ? 0 : 400)
+})
+
+function viewOf(video) {
+  const entry = [...tiles].find(([, tile]) => tile.video === video)
+  return entry && me.views?.[entry[0].split(':')[0]]?.[entry[1].kind]
+}
+
+function shareViews() {
+  if (!mesh || document.hidden) return
+  const views = {}
+  for (const [key, {kind, self, video}] of tiles) {
+    if (self || video.hidden) continue
+    const {clientWidth: w, clientHeight: h, videoWidth, videoHeight} = video
+    const ratio = videoWidth ? videoHeight / videoWidth : 9 / 16
+    const fit = getComputedStyle(video).objectFit === 'cover' ? Math.max : Math.min
+    const [id] = key.split(':')
+    // Первый кадр нужен и скрытой вкладке, после него ноль: пока не смотрим, не слать совсем.
+    const height = Math.ceil(fit(h, w * ratio) * devicePixelRatio) || (videoWidth ? 0 : 1)
+    views[id] = {...views[id], [kind]: height}
+  }
+  if (JSON.stringify(views) !== JSON.stringify(me.views ?? {})) update({views})
 }
 
 // ---------- Звонок ----------
@@ -255,9 +292,10 @@ async function toggleCam() {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {...(settings.cam ? {deviceId: {ideal: settings.cam}} : {}), width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}}
     })
-    if (!mesh) return stream.getTracks().forEach(t => t.stop())
     const [track] = stream.getVideoTracks()
-    setTrackProfile(track, {maxBitrate: 1_200_000})
+    const codecs = await codecOrder('motion')
+    if (!mesh) return stream.getTracks().forEach(t => t.stop())
+    setTrackProfile(track, {maxBitrate: 1_000_000, priority: 'low', codecs})
     track.onended = () => mesh?.streams.get('cam') === stream && toggleCam()
     mesh.publish('cam', stream)
     showVideo(tiles.get('me'), stream)
@@ -292,6 +330,7 @@ async function startScreen(presetName) {
     if (error.name !== 'NotAllowedError') toast(mediaError(error, 'Экран'))
     return
   }
+  const codecs = await codecOrder(preset.hint)
   if (!mesh) return stream.getTracks().forEach(t => t.stop())
   stopScreen()
   const [video] = stream.getVideoTracks()
@@ -299,10 +338,11 @@ async function startScreen(presetName) {
   video.contentHint = preset.hint
   setTrackProfile(video, {
     maxBitrate: preset.bitrate,
-    codec: preset.hint === 'motion' ? 'video/h264' : null, // H.264 чаще всего кодирует видеокарта
+    priority: 'low', // при нехватке канала первым уступает стрим, а не голос
+    codecs,
     degradation: preset.hint === 'motion' ? 'maintain-framerate' : 'maintain-resolution'
   })
-  if (audio) setTrackProfile(audio, {maxBitrate: 192_000})
+  if (audio) setTrackProfile(audio, {maxBitrate: 192_000, priority: 'medium'})
   video.onended = stopScreen
   mesh.publish('screen', stream)
   const tile = makeTile('me:screen', {kind: 'screen', self: true})
@@ -468,6 +508,8 @@ async function enter(event) {
       history.replaceState(null, '', `#${link.room}`)
     }
     engine = new AudioEngine()
+    engine.onquality = () => mesh?.retune()
+    await engine.load()
     await engine.ctx.resume()
     if (settings.out) await engine.setOutput(settings.out).catch(() => {})
     engine.setPadVolume(settings.pad)
@@ -493,7 +535,7 @@ async function enter(event) {
     note('Отправь ученику приглашение. Ссылка одна на все уроки: доска сохранится.')
     renderPads()
     loadSounds()
-    timers = [setInterval(meters, 60), setInterval(measure, 3000)]
+    timers = [setInterval(meters, 60), setInterval(measure, 3000), setInterval(() => mesh?.adapt(), 1000)]
     keepAwake()
   } catch (error) {
     console.error(error)
@@ -652,7 +694,8 @@ async function fillDevices() {
 
 async function openSettings() {
   await fillDevices()
-  for (const key of ['noise', 'echo', 'gain']) $(`s-${key}`).checked = settings[key]
+  for (const key of ['echo', 'gain']) $(`s-${key}`).checked = settings[key]
+  $('s-noise').value = settings.noise === 'ai' ? 'ai' : settings.noise ? 'browser' : 'off'
   $('s-turn').value = settings.turn?.urls.join(', ') ?? ''
   $('s-user').value = settings.turn?.username ?? ''
   $('s-pass').value = settings.turn?.credential ?? ''
@@ -676,11 +719,11 @@ async function saveSettings(event) {
   save({
     turn,
     mic: $('s-mic').value, cam: $('s-cam').value, out: $('s-out').value,
-    noise: $('s-noise').checked, echo: $('s-echo').checked, gain: $('s-gain').checked,
+    noise: {ai: 'ai', browser: true, off: false}[$('s-noise').value], echo: $('s-echo').checked, gain: $('s-gain').checked,
     relayOnly: $('s-relay').checked
   })
   if (!engine) return
-  if (engine.micStream && ['mic', 'noise', 'echo', 'gain'].some(k => before[k] !== settings[k])) await startMic()
+  if (engine.micStream && ['mic', 'noise', 'echo', 'gain'].some(k => before[k] !== settings[k]) && !await startMic()) setMuted(true)
   if (before.out !== settings.out) await engine.setOutput(settings.out).catch(e => toast(mediaError(e, 'Вывод звука')))
   if (before.cam !== settings.cam && me.cam) {
     await toggleCam()

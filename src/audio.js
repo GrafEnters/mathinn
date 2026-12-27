@@ -1,3 +1,4 @@
+import levelUrl from './level.worklet.js?url&no-inline'
 import {setTrackProfile} from './rtc.js'
 
 const rms = (analyser, buffer) => {
@@ -7,41 +8,62 @@ const rms = (analyser, buffer) => {
   return Math.sqrt(sum / buffer.length)
 }
 
+/** Голосу хватает 40 кбит/с, на время звуков саундпада поднимаем качество. */
+const VOICE = {voice: true, priority: 'high', maxBitrate: 40_000}
+const VOICE_WITH_PADS = {...VOICE, maxBitrate: 96_000}
+
 /**
  * Микшер. Наружу уходит одна постоянная дорожка (микрофон + саундпад), поэтому
  * смена микрофона не требует пересогласования. Каждый входящий поток идёт через
  * свой регулятор, он может усиливать звук выше 100%.
+ *
+ * микрофон -> шумодав -> ровная громкость -> лимитер -> друзьям
+ * друзья -> громкость каждого -> лимитер -> колонки
  */
 export class AudioEngine {
-  ctx = new AudioContext({latencyHint: 'interactive'})
+  // 48 кГц: родная частота Opus и нейросети. Firefox не умеет брать микрофон на чужой частоте.
+  ctx = new AudioContext({latencyHint: 'interactive', ...(/Firefox/.test(navigator.userAgent) ? {} : {sampleRate: 48_000})})
+  onquality = null
   #buffer = new Float32Array(1024)
   #remotes = new Map()
   #playing = new Set()
-  #micSource = null
+  #mic = []
+  #leveler = null
   micStream = null
 
   constructor() {
     const {ctx} = this
     this.master = ctx.createGain()
-    this.master.connect(ctx.destination)
     this.micGain = ctx.createGain()
     this.padGain = ctx.createGain()
     this.padMonitor = ctx.createGain()
     this.micMeter = this.#analyser()
-    this.out = ctx.createMediaStreamDestination()
-    // Лимитер, чтобы громкие звуки поверх голоса не хрипели.
-    const limiter = ctx.createDynamicsCompressor()
-    limiter.threshold.value = -6
-    limiter.ratio.value = 12
-    limiter.attack.value = 0.003
-    limiter.release.value = 0.15
+    this.out = new MediaStreamAudioDestinationNode(ctx, {channelCount: 1, channelCountMode: 'explicit'})
     this.micGain.connect(this.micMeter)
-    this.micGain.connect(limiter)
-    this.padGain.connect(limiter)
-    limiter.connect(this.out)
     this.padGain.connect(this.padMonitor)
     this.padMonitor.connect(this.master)
-    setTrackProfile(this.out.stream.getAudioTracks()[0], {maxBitrate: 128_000})
+    setTrackProfile(this.out.stream.getAudioTracks()[0], VOICE)
+  }
+
+  /** Свои обработчики загружаются отдельно. Без них звонок тоже работает, просто без выравнивания. */
+  async load() {
+    const {ctx} = this
+    let send = this.out
+    let play = ctx.destination
+    try {
+      await ctx.audioWorklet.addModule(levelUrl)
+      send = new AudioWorkletNode(ctx, 'limiter', {outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit'})
+      play = new AudioWorkletNode(ctx, 'limiter', {outputChannelCount: [2]})
+      this.#leveler = new AudioWorkletNode(ctx, 'leveler', {outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit'})
+      this.#leveler.connect(this.micGain)
+      send.connect(this.out)
+      play.connect(ctx.destination)
+    } catch (error) {
+      console.warn('Выравнивание громкости не запустилось', error)
+    }
+    this.micGain.connect(send)
+    this.padGain.connect(send)
+    this.master.connect(play)
   }
 
   #analyser() {
@@ -50,26 +72,49 @@ export class AudioEngine {
     return node
   }
 
+  /** processing: {echo, gain, noise}, noise: true (браузер) | false | 'ai' (нейросеть) */
   async setMic(deviceId, processing) {
+    const filter = processing.noise === 'ai' ? await this.#denoiser() : null
+    // Пока старая дорожка открыта, Chrome отдаёт микрофон с прежней обработкой.
+    this.dropMic()
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         ...(deviceId ? {deviceId: {ideal: deviceId}} : {}),
+        channelCount: {ideal: 1},
         echoCancellation: processing.echo,
-        noiseSuppression: processing.noise,
+        noiseSuppression: Boolean(processing.noise) && !filter,
         autoGainControl: processing.gain
       }
     })
     this.dropMic()
     this.micStream = stream
-    this.#micSource = this.ctx.createMediaStreamSource(stream)
-    this.#micSource.connect(this.micGain)
+    this.#leveler?.port.postMessage(processing.gain)
+    this.#mic = [this.ctx.createMediaStreamSource(stream), filter].filter(Boolean)
+    const chain = [...this.#mic, this.#leveler ?? this.micGain]
+    chain.slice(1).forEach((node, i) => chain[i].connect(node))
     return stream
   }
 
+  /** Нейросеть RNNoise. Весит около 200 КБ, поэтому загружается, только когда её включили. */
+  async #denoiser() {
+    if (this.ctx.sampleRate !== 48_000) return null
+    try {
+      const {createDenoiser} = await import('./denoise.js')
+      return await createDenoiser(this.ctx)
+    } catch (error) {
+      console.warn('Нейросеть не запустилась, шум убирает браузер', error)
+      return null
+    }
+  }
+
   dropMic() {
-    this.#micSource?.disconnect()
+    for (const node of this.#mic) {
+      node.disconnect()
+      node.destroy?.()
+    }
     this.micStream?.getTracks().forEach(t => t.stop())
-    this.#micSource = this.micStream = null
+    this.#mic = []
+    this.micStream = null
   }
 
   #ramp(param, value) {
@@ -133,11 +178,18 @@ export class AudioEngine {
     source.buffer = buffer
     source.connect(this.padGain)
     this.#playing.add(source)
+    this.#quality()
     source.onended = () => {
       this.#playing.delete(source)
+      this.#quality()
       onEnd?.()
     }
     source.start()
+  }
+
+  #quality() {
+    setTrackProfile(this.out.stream.getAudioTracks()[0], this.#playing.size ? VOICE_WITH_PADS : VOICE)
+    this.onquality?.()
   }
 
   stopSounds() {

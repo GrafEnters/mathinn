@@ -96,6 +96,6 @@ export async function linkStats(pc, prev = {}) {
     down: rate('rx'),
     up: rate('tx'),
     audioPackets: sum(audio, 'packetsReceived'),
-    video: video ? `${video.frameWidth}×${video.frameHeight}, ${Math.round(video.framesPerSecond)} к/с` : ''
+    video: video ? `${video.frameWidth}×${video.frameHeight}, ${Math.round(video.framesPerSecond)} к/с, ${report.get(video.codecId)?.mimeType.slice(6) ?? ''}` : ''
   }
 }

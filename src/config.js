@@ -27,9 +27,10 @@ export const STUN_URLS = [
 
 export const APP_ID = 'grafenters-mathinn-v1'
 
+// Битрейт указан для H.265 и AV1. Кодекам попроще rtc.js сам даст больше.
 export const SCREEN_PRESETS = {
-  text: {label: 'Текст и код, 1080p, 15 к/с', height: 1080, fps: 15, bitrate: 3_000_000, hint: 'detail'},
-  light: {label: 'Слабый интернет, 720p, 30 к/с', height: 720, fps: 30, bitrate: 2_000_000, hint: 'motion'},
-  normal: {label: 'Обычный, 1080p, 30 к/с', height: 1080, fps: 30, bitrate: 4_500_000, hint: 'motion'},
-  game: {label: 'Игра, 1080p, 60 к/с', height: 1080, fps: 60, bitrate: 8_000_000, hint: 'motion'}
+  text: {label: 'Текст и код, 1080p, 15 к/с', height: 1080, fps: 15, bitrate: 2_000_000, hint: 'detail'},
+  light: {label: 'Слабый интернет, 720p, 30 к/с', height: 720, fps: 30, bitrate: 1_300_000, hint: 'motion'},
+  normal: {label: 'Обычный, 1080p, 30 к/с', height: 1080, fps: 30, bitrate: 3_200_000, hint: 'motion'},
+  game: {label: 'Игра, 1080p, 60 к/с', height: 1080, fps: 60, bitrate: 6_000_000, hint: 'motion'}
 }
