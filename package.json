@@ -10,6 +10,7 @@
     "test": "node --test test/solid.test.mjs",
     "test:call": "node test/call.mjs",
     "test:screens": "node test/screens.mjs",
+    "test:figures": "node test/figures.mjs",
     "test:lesson": "node test/lesson.mjs",
     "test:together": "node test/together.mjs"
   },

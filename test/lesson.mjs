@@ -25,8 +25,8 @@ const open = async (browser, name, url, viewport = {width: 1440, height: 860}) =
   await page.fill('#name', name)
   return page
 }
-const items = page => page.evaluate(() => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look'].includes(o.t)))
-const count = (page, n) => until(page, n => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look'].includes(o.t)).length === n, n)
+const items = page => page.evaluate(() => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look', 'flat', 'pan', 'geo'].includes(o.t)))
+const count = (page, n) => until(page, n => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look', 'flat', 'pan', 'geo'].includes(o.t)).length === n, n)
 const same = async (a, b) => {
   for (let i = 0; i < 30; i++) {
     const dump = p => p.evaluate(() => JSON.stringify([...mathinn.lesson.store.items.values()].sort((x, y) => (x.id < y.id ? -1 : 1)).map(o => Object.entries(o).sort())))
@@ -124,29 +124,29 @@ try {
   check('раздел открылся у обоих', await until(b, () => !document.querySelector('#solid').hidden))
   await a.waitForTimeout(200)
   // Экранное место точки на ребре, чтобы щёлкать как человек.
-  const spot = (page, name, t) => page.evaluate(([name, t]) => mathinn.lesson.figures.spot(name, t), [name, t])
+  const spot = (page, name, t) => page.evaluate(([name, t]) => mathinn.lesson.solid.spot(name, t), [name, t])
   for (const name of ['AB', 'BC', 'CC₁']) await a.mouse.click(...await spot(a, name, 0.5))
-  check('сечение куба: шестиугольник', await until(b, () => /^Шестиугольник, угол с основанием 54,7°$/.test(document.querySelector('#section-info').textContent)), await b.textContent('#section-info'))
+  check('сечение куба: шестиугольник', await until(b, () => /^шестиугольник, угол с основанием 54,7°$/.test(document.querySelector('#built .info')?.textContent)), await b.textContent('#built .info'))
   await a.screenshot({path: `${OUT}/cube.png`})
   const p = await spot(b, 'CC₁', 0.5)
   await drag(b, [p, await spot(b, 'CC₁', 0)])
-  check('ученик тянет точку, учитель видит', await until(a, () => /^Четырёхугольник, угол с основанием 0°$/.test(document.querySelector('#section-info').textContent)), await a.textContent('#section-info'))
+  check('ученик тянет точку, учитель видит', await until(a, () => /^четырёхугольник, угол с основанием 0°$/.test(document.querySelector('#built .info')?.textContent)), await a.textContent('#built .info'))
   await b.keyboard.press('Escape')
   await drag(b, [await spot(b, 'CC₁', 0), await spot(b, 'CC₁', 0.75)])
   const set = (page, id, v) => page.locator(id).evaluate((r, v) => { r.value = v; r.oninput() }, v)
   await set(a, '#see-faces', 0); await set(a, '#see-plane', 0.1); await set(a, '#see-section', 0.8)
-  check('три прозрачности независимы', await until(b, () => { const s = mathinn.lesson.figures.state; return s.faces === 0 && s.plane === 0.1 && s.section === 0.8 }))
+  check('три прозрачности независимы', await until(b, () => { const s = mathinn.lesson.solid.state; return s.faces === 0 && s.plane === 0.1 && s.section === 0.8 }))
   // Оба меняют фигуру одновременно: ничья правка не должна пропасть.
   await Promise.all([
-    a.evaluate(async () => { for (let i = 0; i <= 20; i++) { mathinn.lesson.figures.set({plane: 0.5 - i * 0.02}); await new Promise(r => setTimeout(r, 15)) } }),
-    b.evaluate(async () => { for (let i = 0; i <= 20; i++) { mathinn.lesson.figures.set({zoom: 1 + i * 0.01}); await new Promise(r => setTimeout(r, 15)) } })
+    a.evaluate(async () => { for (let i = 0; i <= 20; i++) { mathinn.lesson.solid.set({plane: 0.5 - i * 0.02}); await new Promise(r => setTimeout(r, 15)) } }),
+    b.evaluate(async () => { for (let i = 0; i <= 20; i++) { mathinn.lesson.solid.set({zoom: 1 + i * 0.01}); await new Promise(r => setTimeout(r, 15)) } })
   ])
   await a.waitForTimeout(300)
-  check('одновременные правки не затирают друг друга', (await Promise.all([a, b].map(p => p.evaluate(() => { const s = mathinn.lesson.figures.state; return Math.abs(s.plane - 0.1) < 1e-9 && Math.abs(s.zoom - 1.2) < 1e-9 })))).every(Boolean))
-  await a.evaluate(() => mathinn.lesson.figures.set({zoom: 1}))
+  check('одновременные правки не затирают друг друга', (await Promise.all([a, b].map(p => p.evaluate(() => { const s = mathinn.lesson.solid.state; return Math.abs(s.plane - 0.1) < 1e-9 && Math.abs(s.zoom - 1.2) < 1e-9 })))).every(Boolean))
+  await a.evaluate(() => mathinn.lesson.solid.set({zoom: 1}))
   await a.waitForTimeout(150)
   await a.screenshot({path: `${OUT}/edges.png`})
-  await a.check('#cut')
+  await a.click('#built .scissors')
   await set(a, '#see-faces', 0.6)
   await a.waitForTimeout(150)
   await a.screenshot({path: `${OUT}/cut.png`})
@@ -159,12 +159,12 @@ try {
   for (const type of ['box', 'tetra', 'pyramid', 'prism', 'frustum', 'octa', 'cylinder', 'cone', 'conefr', 'sphere']) {
     if (type === 'box') await a.click('[data-tab=solid]')
     await a.click(`[data-figure=${type}]`)
-    const v = await a.locator('.solid-view').boundingBox()
+    const v = await a.locator('#solid .solid-view').boundingBox()
     const [cx, cy, r] = [v.x + v.width / 2, v.y + v.height / 2, Math.min(v.width, v.height) / 3.7]
     for (const [x, y] of [[-0.35, 0.1], [0.4, 0.25], [0.1, -0.3]]) await a.mouse.click(cx + x * r, cy + y * r)
-    const ok = await until(a, () => mathinn.lesson.figures.state.pts.length === 3 && document.querySelector('#section-info').textContent, null, 1500)
-    check(`${type}`, ok, await a.textContent('#section-info'))
-    await a.locator('.solid-view').screenshot({path: `${OUT}/f-${type}.png`})
+    const ok = await until(a, () => document.querySelector('#built .info')?.textContent, null, 1500)
+    check(`${type}`, ok, await a.textContent('#built .info'))
+    await a.locator('#solid .solid-view').screenshot({path: `${OUT}/f-${type}.png`})
   }
 
   // Доска переживает перезагрузку и разрыв.
@@ -172,7 +172,7 @@ try {
   await a.waitForTimeout(1800)
   await a.reload()
   await a.click('#enter')
-  check('после перезагрузки доска на месте', await until(a, n => globalThis.mathinn?.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look'].includes(o.t)).length === n, total, 15_000))
+  check('после перезагрузки доска на месте', await until(a, n => globalThis.mathinn?.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look', 'flat', 'pan', 'geo'].includes(o.t)).length === n, total, 15_000))
   check('и урок продолжился', await until(b, () => mathinn.mesh.peers.size === 1, null, 45_000) && await until(a, () => mathinn.mesh?.peers.size === 1, null, 45_000))
   check('данные сошлись', await same(a, b))
 

@@ -4,7 +4,7 @@ import '@fontsource-variable/golos-text'
 import {AudioEngine} from './audio.js'
 import {SCREEN_PRESETS} from './config.js'
 import {checkNetwork, linkStats} from './diag.js'
-import {colorOf, drawFace, openMouth} from './face.js'
+import {cheer, colorOf, drawFace, openMouth} from './face.js'
 import {burst, icon} from './icons.js'
 import {Lesson} from './lesson.js'
 import {codecOrder} from './codecs.js'
@@ -448,7 +448,7 @@ function listen() {
   })
   on('sound', ({peer, name}) => {
     const tile = tiles.get(peer.id)
-    if (tile) burst(tile.root, name)
+    if (tile) { burst(tile.root, name); cheer(tile.avatar) }
   })
   on('fail', ({turn}) => {
     if (mesh.peers.size) return
@@ -525,7 +525,7 @@ async function enter(event) {
     $('call').hidden = false
     $('call').classList.toggle('no-side', matchMedia('(max-width: 860px), (max-height: 500px)').matches)
     $('invite').classList.remove('calm')
-    lesson = new Lesson({room: link.room, me: name + random(6), toast, send: (data, to) => mesh?.sync(data, to)})
+    lesson = new Lesson({room: link.room, me: name + random(6), toast, help: () => $('keys').showModal(), send: (data, to) => mesh?.sync(data, to)})
     await lesson.load()
     const debug = new URLSearchParams(location.search)
     mesh = new Mesh({room: link.room, state: me, turn: turnServer(), relayOnly: settings.relayOnly, only: debug.get('net')})
@@ -638,6 +638,7 @@ function playSound(sound, pad) {
   })
   mesh.sound(sound.name)
   burst(tiles.get('me').root, sound.name)
+  cheer(tiles.get('me').avatar)
 }
 
 const addPad = el('div', {className: 'pad add'}, el('button', {textContent: '+', title: 'Добавить свой звук', ariaLabel: 'Добавить свой звук'}))
@@ -898,6 +899,7 @@ addEventListener('keyup', event => { if (event.code === 'Space') lesson?.key(eve
 addEventListener('paste', event => { if (lesson && !typing(event) && lesson.paste(event)) event.preventDefault() })
 addEventListener('keydown', event => {
   if (!mesh || typing(event)) return
+  if (event.code === 'Slash' && !event.ctrlKey && !event.metaKey) { $('keys').showModal(); return event.preventDefault() }
   if (lesson.key(event)) return event.preventDefault()
   if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
   if (event.code === 'KeyM') setMuted(!me.muted)

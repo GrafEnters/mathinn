@@ -35,6 +35,11 @@ const audit = () => {
       if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 3 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 3) bad.add(`наезд: ${name(e)} и ${name(f)}`)
     }
   })
+  const tools = [...document.querySelectorAll('.tools button')].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect())
+  for (const tile of document.querySelectorAll('#stage .tile')) {
+    const q = tile.getBoundingClientRect()
+    if (tile.checkVisibility({visibilityProperty: true}) && tools.some(r => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 3 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 3)) bad.add('лицо закрывает инструменты')
+  }
   if (document.documentElement.scrollWidth > innerWidth) bad.add('прокрутка вбок')
   return [...bad]
 }
@@ -64,6 +69,8 @@ try {
     }, open)
     await side(false)
     await look('звонок')
+    await page.click('[data-tab=flat]')
+    await look('плоские')
     await page.click('[data-tab=solid]')
     await look('фигуры')
     await side(true)

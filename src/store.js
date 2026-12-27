@@ -1,4 +1,5 @@
-import {FIGURES, cleanParams} from './solid.js'
+import {DROPS, KINDS, MAX_CUTS} from './build.js'
+import {FIGURES, FLAT, cleanParams} from './shapes.js'
 
 // Общие данные урока: объекты доски, фигура, открытый раздел. Побеждает более поздняя правка,
 // поэтому неважно, в каком порядке сообщения дошли и сколько раз: у обоих получится одно и то же.
@@ -16,6 +17,15 @@ const PRIMITIVE = {
   t: o => ({k: 't', x: num(o.x), y: num(o.y), dx: num(o.dx, -1, 1), dy: num(o.dy, -1, 1), v: str(o.v, 8), c: color(o.c)})
 }
 const twoCorners = o => ({c: color(o.c), w: num(o.w, 1, 60), a: [0, 1, 2, 3].map(i => num(o.a?.[i]))})
+const ref = v => (/^[\w-]{1,40}$/.test(v) ? v : '-')
+const letter = v => (/^[A-Z][₀-₉]{0,2}$/.test(v) ? v : 'X')
+const spot = q => {
+  if (Array.isArray(q?.i)) return {i: [ref(q.i[0]), ref(q.i[1])]}
+  if (q?.s) return {s: ref(q.s), t: num(q.t, -100, 100)}
+  if (Number.isInteger(q?.e)) return {e: q.e, t: num(q.t, 0, 1)}
+  if (Number.isFinite(q?.x)) return {x: num(q.x, -9, 9), y: num(q.y, -9, 9)}
+  return {f: num(q?.f, 0, 1e5) | 0, k: num(q?.k, 1, 1e3) | 0, u: num(q?.u, 0, 1), v: num(q?.v, 0, 1)}
+}
 const box = o => ({x: num(o.x), y: num(o.y), w: num(o.w, 1, 1e5), h: num(o.h, 1, 1e5)})
 
 // Всё, что пришло от собеседника, собирается заново из известных полей.
@@ -29,18 +39,30 @@ const CLEAN = {
     const type = Object.hasOwn(FIGURES, o.type) ? o.type : 'cube'
     return {
       type, params: cleanParams(type, o.params), cut: Boolean(o.cut),
-      pts: list(o.pts, 3).map(q => (Number.isInteger(q?.e)
-        ? {e: q.e, t: num(q.t, 0, 1)}
-        : {f: num(q?.f, 0, 1e5) | 0, k: num(q?.k, 1, 1e3) | 0, u: num(q?.u, 0, 1), v: num(q?.v, 0, 1)}))
+      // Точки сечения из уроков до построений: при загрузке figures.js переводит их в новые.
+      pts: list(o.pts, 3).map(spot)
     }
+  },
+  flat: o => {
+    const type = Object.hasOwn(FLAT, o.type) ? o.type : 'tri'
+    return {type, params: cleanParams(type, o.params)}
+  },
+  pan: o => ({x: num(o.x, -9, 9), y: num(o.y, -9, 9), zoom: num(o.zoom, 0.4, 3) || 1}),
+  geo: o => {
+    if (!KINDS.includes(o.k)) return null
+    const base = {on: o.on === 'flat' ? 'flat' : 'solid', k: o.k}
+    if (o.k === 'pt') return {...base, q: spot(o.q), n: letter(o.n)}
+    if (o.k === 'cut') return {...base, p: list(o.p, base.on === 'flat' ? 2 : 3).map(ref), h: num(o.h, 0, MAX_CUTS - 1) | 0, cut: Math.sign(num(o.cut))}
+    if (DROPS.includes(o.k)) return {...base, a: ref(o.a), to: ref(o.to), n: letter(o.n)}
+    return {...base, a: ref(o.a), b: ref(o.b)}
   },
   turn: o => ({yaw: num(o.yaw), pitch: num(o.pitch, -1.5708, 1.5708), zoom: num(o.zoom, 0.4, 3) || 1}),
   look: o => ({faces: num(o.faces, 0, 1), plane: num(o.plane, 0, 1), section: num(o.section, 0, 1), axis: Boolean(o.axis)}),
-  tab: o => ({v: o.v === 'solid' ? 'solid' : 'board'})
+  tab: o => ({v: ['solid', 'flat'].includes(o.v) ? o.v : 'board'})
 }
 
-/** Лежит на доске, а не относится к фигуре или разделам */
-export const onBoard = o => !['solid', 'turn', 'look', 'tab'].includes(o.t)
+/** Лежит на доске, а не относится к фигурам или разделам */
+export const onBoard = o => !['solid', 'turn', 'look', 'flat', 'pan', 'geo', 'tab'].includes(o.t)
 
 export function cleanObject(raw) {
   if (!raw || typeof raw !== 'object' || !/^[\w-]{1,40}$/.test(raw.id)) return null

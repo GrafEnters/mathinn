@@ -46,7 +46,8 @@
     <button class="status" data-open="link" id="status">Ждём второго</button>
     <div id="tabs" role="tablist">
       <button role="tab" data-tab="board">Доска</button>
-      <button role="tab" data-tab="solid">Фигуры</button>
+      <button role="tab" data-tab="flat" aria-label="Планиметрия"><span class="long">Планиметрия</span><span class="short">2D</span></button>
+      <button role="tab" data-tab="solid" aria-label="Стереометрия"><span class="long">Стереометрия</span><span class="short">3D</span></button>
       <button role="tab" data-tab="screen" id="tab-screen" hidden>Экран</button>
     </div>
     <button class="invite" id="invite" title="Скопировать приглашение" aria-label="Скопировать приглашение"><svg><use href="#i-invite"/></svg><span class="long">Скопировать приглашение</span><span class="short">Пригласить</span></button>
@@ -54,6 +55,7 @@
 
   <section id="work">
     <div id="board" role="tabpanel"></div>
+    <div id="flat" role="tabpanel" hidden></div>
     <div id="solid" role="tabpanel" hidden></div>
     <div id="screens" role="tabpanel" hidden></div>
   </section>
@@ -138,6 +140,48 @@
     <button class="plain" id="copy-report">Скопировать отчёт</button>
     <button class="plain" data-close>Закрыть</button>
   </div>
+</dialog>
+
+<dialog id="keys">
+  <form method="dialog">
+    <h2>Горячие клавиши</h2>
+    <div class="keys">
+      <section>
+        <h3>Фигуры</h3>
+        <dl>
+          <dt><kbd>V</kbd></dt><dd>выбрать и двигать</dd>
+          <dt><kbd>P</kbd></dt><dd>точка</dd>
+          <dt><kbd>S</kbd></dt><dd>сечение или секущая</dd>
+          <dt><kbd>L</kbd> <kbd>I</kbd></dt><dd>отрезок, прямая</dd>
+          <dt><kbd>H</kbd></dt><dd>высота</dd>
+          <dt><kbd>B</kbd></dt><dd>биссектриса</dd>
+          <dt><kbd>N</kbd></dt><dd>медиана</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>Доска</h3>
+        <dl>
+          <dt><kbd>V</kbd> <kbd>H</kbd></dt><dd>выбрать, двигать доску</dd>
+          <dt><kbd>P</kbd> <kbd>E</kbd></dt><dd>рисовать, стереть</dd>
+          <dt><kbd>T</kbd></dt><dd>текст</dd>
+          <dt><kbd>L</kbd> <kbd>A</kbd></dt><dd>отрезок, стрелка</dd>
+          <dt><kbd>R</kbd> <kbd>G</kbd> <kbd>O</kbd></dt><dd>прямоугольник, треугольник, окружность</dd>
+          <dt><kbd>K</kbd></dt><dd>закрепить</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>Везде</h3>
+        <dl>
+          <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>отменить</dd>
+          <dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></dt><dd>вернуть</dd>
+          <dt><kbd>Delete</kbd></dt><dd>убрать выбранное</dd>
+          <dt><kbd>Esc</kbd></dt><dd>бросить начатое</dd>
+          <dt><kbd>M</kbd> <kbd>D</kbd></dt><dd>микрофон, звук</dd>
+        </dl>
+      </section>
+    </div>
+    <div class="row"><button class="primary">Понятно</button></div>
+  </form>
 </dialog>
 
 <div id="toast" role="status"></div>

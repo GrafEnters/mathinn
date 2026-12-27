@@ -25,8 +25,8 @@ const open = async (browser, name, url, viewport = {width: 1440, height: 860}) =
   await page.fill('#name', name)
   return page
 }
-const items = page => page.evaluate(() => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look'].includes(o.t)))
-const count = (page, n) => until(page, n => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look'].includes(o.t)).length === n, n)
+const items = page => page.evaluate(() => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look', 'flat', 'pan', 'geo'].includes(o.t)))
+const count = (page, n) => until(page, n => mathinn.lesson.store.all().filter(o => !['tab', 'solid', 'turn', 'look', 'flat', 'pan', 'geo'].includes(o.t)).length === n, n)
 const same = async (a, b) => {
   for (let i = 0; i < 30; i++) {
     const dump = p => p.evaluate(() => JSON.stringify([...mathinn.lesson.store.items.values()].sort((x, y) => (x.id < y.id ? -1 : 1)).map(o => Object.entries(o).sort())))

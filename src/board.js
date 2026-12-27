@@ -59,11 +59,12 @@ export class Board {
   #hop = 0 // сколько человек между мной и тем, кто на самом деле ведёт
   #viewTimer = null
 
-  constructor(root, store, {send, toast}) {
+  constructor(root, store, {send, toast, help}) {
     this.root = root
     this.store = store
     this.send = send
     this.toast = toast
+    this.help = help
     this.off = new AbortController()
     const on = (target, type, handler, more) => target.addEventListener(type, handler, {signal: this.off.signal, ...more})
 
@@ -152,7 +153,8 @@ export class Board {
       button('Показать всё', '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', () => this.fit()),
       button('Позвать к себе: собеседник начнёт следить за тобой', '<circle cx="12" cy="12" r="3"/><path d="M2 12c5-9 15-9 20 0-5 9-15 9-20 0z"/>', () => this.call(), 'call-here'),
       button('Скачать доску картинкой', '<path d="M12 4v11m-4-4 4 4 4-4M5 20h14"/>', () => this.download()),
-      button('Очистить доску', '<path d="M5 7h14M10 4h4M7 7l1 13h8l1-13"/>', () => this.clear(), 'clear'))
+      button('Очистить доску', '<path d="M5 7h14M10 4h4M7 7l1 13h8l1-13"/>', () => this.clear(), 'clear'),
+      button('Горячие клавиши (?)', '<path d="M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.2-1.5 2.3M12 18.5v.1"/>', () => this.help(), 'help'))
   }
 
   #picked() {

@@ -12,16 +12,19 @@ export class Lesson {
   #saver = null
   #screen = false
 
-  constructor({room, me, toast, send}) {
+  constructor({room, me, toast, help, send}) {
     this.room = room
     this.store = new Store(me, send)
     const live = (data, to) => send(data, to)
-    this.board = new Board($('board'), this.store, {send: live, toast})
-    this.figures = new Figures($('solid'), this.store, {send: live, toBoard: pic => {
+    this.board = new Board($('board'), this.store, {send: live, toast, help})
+    const toBoard = pic => {
       this.open('board')
       const [x, y] = this.board.middle()
       this.board.add({...pic, x: x - pic.w / 2, y: y - pic.h / 2}, true)
-    }})
+    }
+    const figures = on => new Figures($(on), this.store, {on, send: live, toBoard, toast, help})
+    this.solid = figures('solid')
+    this.flat = figures('flat')
     this.store.addEventListener('change', ({detail}) => {
       const tab = detail.remote && detail.items.find(o => o.id === 'tab' && o.t === 'tab')
       if (tab && this.tab !== 'screen') this.#show(tab.v)
@@ -35,6 +38,7 @@ export class Lesson {
     try {
       const saved = await done((await table('boards')).get(this.room))
       if (saved) this.store.merge(saved.items)
+      this.solid.adopt()
       const tab = this.store.get('tab')
       if (tab) this.#show(tab.v)
       if (saved?.items.length) this.board.fit()
@@ -61,10 +65,11 @@ export class Lesson {
 
   #show(tab) {
     this.tab = tab
-    for (const name of ['board', 'solid', 'screens']) $(name).hidden = name !== (tab === 'screen' ? 'screens' : tab)
+    for (const name of ['board', 'flat', 'solid', 'screens']) $(name).hidden = name !== (tab === 'screen' ? 'screens' : tab)
     for (const button of $('tabs').children) button.ariaSelected = String(button.dataset.tab === tab)
     this.board.setTool(this.board.tool)
-    this.figures.redraw()
+    this.solid.redraw()
+    this.flat.redraw()
   }
 
   setScreen(on) {
@@ -84,7 +89,7 @@ export class Lesson {
       const missing = Array.isArray(data.d) && data.d.some(e => Array.isArray(e) && (this.store.items.get(e[0])?.rev ?? -1) < e[1])
       if (missing && !data.again) this.store.hello(peer.id, 1)
     }
-    if (finite(data.c) && data.c.length === 2) (data.on === 'solid' ? this.figures : this.board).cursor(peer, ...data.c)
+    if (finite(data.c) && data.c.length === 2) (data.on === 'solid' ? this.solid : data.on === 'flat' ? this.flat : this.board).cursor(peer, ...data.c)
     if (finite(data.v) && data.v.length === 4) {
       if (data.pull) this.#show('board')
       this.board.leaderView(peer, data.v, Number(data.h) || 0, Boolean(data.pull))
@@ -95,7 +100,7 @@ export class Lesson {
   }
 
   key(event) {
-    return this.tab === 'board' && this.board.key(event)
+    return this.tab !== 'screen' && this[this.tab].key(event)
   }
 
   paste(event) {
@@ -118,13 +123,15 @@ export class Lesson {
 
   forget(peerId) {
     this.board.forget(peerId)
-    this.figures.forget(peerId)
+    this.solid.forget(peerId)
+    this.flat.forget(peerId)
   }
 
   destroy() {
     this.store.flush()
     this.save()
     this.board.destroy()
-    this.figures.destroy()
+    this.solid.destroy()
+    this.flat.destroy()
   }
 }
