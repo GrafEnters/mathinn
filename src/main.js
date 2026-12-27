@@ -4,7 +4,7 @@ import '@fontsource-variable/golos-text'
 import {AudioEngine} from './audio.js'
 import {SCREEN_PRESETS} from './config.js'
 import {checkNetwork, linkStats} from './diag.js'
-import {cheer, colorOf, drawFace, openMouth} from './face.js'
+import {cheer, colorOf, drawFace, lookAt, openMouth} from './face.js'
 import {burst, icon} from './icons.js'
 import {Lesson} from './lesson.js'
 import {codecOrder} from './codecs.js'
@@ -809,8 +809,8 @@ $('lobby').onpointermove = event => {
   const box = $('my-face').getBoundingClientRect()
   const dx = event.clientX - box.x - box.width / 2
   const dy = event.clientY - box.y - box.height / 2
-  const far = Math.max(1, Math.hypot(dx, dy) / 7)
-  $('my-face').style.setProperty('--look', `${(dx / far).toFixed(1)}px, ${(dy / far).toFixed(1)}px`)
+  const far = Math.max(120, Math.hypot(dx, dy))
+  lookAt($('my-face'), dx / far, dy / far)
 }
 $('b-leave').onclick = leave
 // Логотип ведёт на чистую страницу. Кнопка «Назад» в браузере вернёт прежнюю комнату.
