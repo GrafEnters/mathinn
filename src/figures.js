@@ -344,14 +344,14 @@ export class Figures {
   }
 
   #copy() {
-    let {list, copies, circles} = drawSolid(this.state)
+    let {list} = drawSolid(this.state)
     const short = v => Math.round(v * 1000) / 1000
     let w = 520 * Math.min(1.5, Math.max(0.6, this.state.zoom))
     let h = w * (this.flat ? 0.95 : 0.9)
     let wide = {}
-    if (copies.length || [...circles.values()].some(c => c.item)) {
-      // С копиями и окружностями чертёж шире обычного: рамка растёт, а толщина линий и подписи остаются.
-      const all = list.flatMap(o => o.d?.flat() ?? [o.x, o.y])
+    const all = list.flatMap(o => o.d?.flat() ?? [o.x, o.y])
+    if (all.some((v, i) => Math.abs(v) > (i % 2 ? 1.75 : 1.9))) {
+      // С прямыми, копиями и окружностями чертёж шире обычного: рамка растёт, а толщина линий и подписи остаются.
       const [x1, x2, y1, y2] = [0, 1].flatMap(i => { const v = all.filter((_, j) => j % 2 === i); return [v.reduce((a, b) => Math.min(a, b)) - 0.3, v.reduce((a, b) => Math.max(a, b)) + 0.3] })
       const [cx, cy, u] = [(x1 + x2) / 2, (y1 + y2) / 2, Math.max(4, x2 - x1)]
       list = list.map(o => (o.d ? {...o, d: o.d.map(p => p.map((v, i) => v - (i % 2 ? cy : cx)))} : {...o, x: o.x - cx, y: o.y - cy}))

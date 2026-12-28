@@ -54,7 +54,7 @@ export const HUES = [['#ff8cc3', '#ff6257'], ['#8ff0b5', '#14a86a'], ['#ffc38a',
 function reachOf(mesh, line) {
   if (!line.inf && !line.ray) return [line.a, line.b]
   const d = unit(sub(line.b, line.a))
-  const [past, edge] = [0.45, 2]
+  const [past, edge] = [0.9, 3]
   const go = (p, sign) => {
     if (!mesh.flat) return add(p, d, sign * past)
     const room = [0, 1].map(i => (Math.abs(d[i]) < 1e-9 ? Infinity : (Math.sign(d[i] * sign) * edge - p[i]) / (d[i] * sign)))
@@ -62,7 +62,7 @@ function reachOf(mesh, line) {
   }
   if (line.ray && !mesh.flat) {
     const exit = Math.min(...mesh.faces.map(f => { const k = dot(f.n, d); return k > 1e-6 ? (f.k - dot(f.n, line.a)) / k : Infinity }))
-    return [line.a, add(line.a, d, Math.max(far(line.a, line.b), exit) + 0.3)]
+    return [line.a, add(line.a, d, Math.max(far(line.a, line.b), exit) + 0.6)]
   }
   return [line.ray ? line.a : go(line.a, -1), go(line.b, 1)]
 }
