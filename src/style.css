@@ -397,6 +397,9 @@ dialog form, #link[open], #presets, #peers-report { display: grid; gap: .85rem; 
 }
 
 /* Доска и фигуры смотрят на своё место, а не на размер экрана */
+@container work (max-height: 43rem) {
+  .solid-view .tools button { width: 2.3rem; height: 2.3rem; }
+}
 @container work (max-height: 37rem) {
   .tools { display: grid; grid-template-columns: auto auto; }
   .tools hr { display: none; }

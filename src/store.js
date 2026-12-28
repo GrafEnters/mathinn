@@ -20,7 +20,8 @@ const twoCorners = o => ({c: color(o.c), w: num(o.w, 1, 60), a: [0, 1, 2, 3].map
 const ref = v => (/^[\w-]{1,40}$/.test(v) ? v : '-')
 const letter = v => (/^[A-Z][₀-₉]{0,2}$/.test(v) ? v : 'X')
 const spot = q => {
-  if (Array.isArray(q?.i)) return {i: [ref(q.i[0]), ref(q.i[1])]}
+  if (Array.isArray(q?.i)) return {i: [ref(q.i[0]), ref(q.i[1])], ...(q.w ? {w: 1} : {})}
+  if (q?.o) return {o: ref(q.o), t: num(q.t, -7, 7)}
   if (q?.s) return {s: ref(q.s), t: num(q.t, -100, 100)}
   if (Number.isInteger(q?.e)) return {e: q.e, t: num(q.t, 0, 1)}
   if (Number.isFinite(q?.x)) return {x: num(q.x, -9, 9), y: num(q.y, -9, 9)}
@@ -34,7 +35,8 @@ const CLEAN = {
   line: twoCorners, arrow: twoCorners, rect: twoCorners, oval: twoCorners, tri: twoCorners,
   text: o => ({x: num(o.x), y: num(o.y), s: num(o.s, 4, 800), c: color(o.c), v: str(o.v, 4000)}),
   img: o => (/^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(o.src) ? {...box(o), src: o.src} : null),
-  pic: o => ({...box(o), d: list(o.d, 3000).map(q => PRIMITIVE[q?.k]?.(q)).filter(Boolean)}),
+  // u: сколько единиц чертежа помещается в ширину рамки, обычно 4.
+  pic: o => ({...box(o), ...(o.u ? {u: num(o.u, 4, 100) || 4} : {}), d: list(o.d, 3000).map(q => PRIMITIVE[q?.k]?.(q)).filter(Boolean)}),
   solid: o => {
     const type = Object.hasOwn(FIGURES, o.type) ? o.type : 'cube'
     return {
@@ -53,6 +55,10 @@ const CLEAN = {
     const base = {on: o.on === 'flat' ? 'flat' : 'solid', k: o.k}
     if (o.k === 'pt') return {...base, q: spot(o.q), n: letter(o.n)}
     if (o.k === 'cut') return {...base, p: list(o.p, base.on === 'flat' ? 2 : 3).map(ref), h: num(o.h, 0, MAX_CUTS - 1) | 0, cut: Math.sign(num(o.cut))}
+    if (o.k === 'circ') return {...base, a: ref(o.a), ...(o.b ? {b: ref(o.b)} : o.to ? {to: ref(o.to)} : {}), r: num(o.r, 0.02, 12)}
+    if (o.k === 'tan') return {...base, a: ref(o.a), to: ref(o.to), w: o.w ? 1 : 0, ...(o.n ? {n: letter(o.n)} : {})}
+    if (o.k === 'copy') return {...base, p: list(o.p, 24).map(ref), x: num(o.x, -40, 40), y: num(o.y, -40, 40)}
+    if (o.k === 'bis' && Array.isArray(o.p)) return {...base, p: list(o.p, 3).map(ref), n: letter(o.n)}
     if (DROPS.includes(o.k)) return {...base, a: ref(o.a), to: ref(o.to), n: letter(o.n)}
     return {...base, a: ref(o.a), b: ref(o.b)}
   },
@@ -74,6 +80,8 @@ export function cleanObject(raw) {
   return fields && {...base, t: raw.t, ...extra, ...fields}
 }
 
+const weigh = o => o.src?.length ?? (o.p ? 200 + o.p.length * 6 : o.t === 'pic' ? o.d.reduce((sum, q) => sum + 60 + (q.d?.reduce((n, p) => n + p.length * 7, 0) ?? 0), 200) : 200)
+
 const newer = (a, b) => !b || a.rev > b.rev || (a.rev === b.rev && a.by > b.by)
 
 /** События: change (объекты, пришли ли со стороны). send(данные, id собеседника или ничего) отдаёт наружу. */
@@ -82,6 +90,11 @@ export class Store extends EventTarget {
   #clock = 0
   #outbox = new Set()
   #timer = null
+  #sorted = null
+  #flushed = 0
+  #pause = 16
+  #moving = new Map() // что меняют прямо сейчас: id -> когда ушло
+  #settle = null
 
   constructor(me, send) {
     super()
@@ -95,10 +108,10 @@ export class Store extends EventTarget {
   }
 
   all() {
-    return [...this.items.values()].filter(o => !o.del).sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1))
+    return this.#sorted ??= [...this.items.values()].filter(o => !o.del).sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : 1))
   }
 
-  /** Своя правка. Частые правки одного объекта (перетаскивание) уходят не чаще 30 раз в секунду. */
+  /** Своя правка. Частые правки одного объекта (перетаскивание) уходят до 60 раз в секунду. */
   put(...objects) {
     const changed = objects.map(o => {
       this.#clock++
@@ -109,7 +122,7 @@ export class Store extends EventTarget {
       this.#outbox.add(item.id)
       return item
     })
-    this.#timer ??= setTimeout(() => this.flush(), 33)
+    this.#timer ??= setTimeout(() => this.#beat(), Math.max(0, this.#flushed + this.#pause - performance.now()))
     this.#changed(changed, false)
   }
 
@@ -117,25 +130,52 @@ export class Store extends EventTarget {
     this.put(...ids.filter(id => this.get(id)).map(id => ({id, z: this.items.get(id).z, del: 1})))
   }
 
-  flush() {
+  /**
+   * Промежуточные положения уходят быстрым каналом без повторов: потерялось одно, через миг придёт следующее.
+   * Начало правки и её итог идут надёжным, поэтому в конце у всех одно и то же.
+   */
+  #beat() {
     clearTimeout(this.#timer)
     this.#timer = null
+    const now = performance.now()
     const items = [...this.#outbox].map(id => this.items.get(id))
     this.#outbox.clear()
+    const loose = items.filter(o => !o.del && now - this.#moving.get(o.id) < 250)
+    this.#sendItems(items.filter(o => !loose.includes(o)))
+    if (loose.length) this.#sendItems(loose, undefined, true)
+    for (const o of items) this.#moving.set(o.id, now)
+    this.#flushed = now
+    // Тяжёлое (картинка, длинная линия) реже, чтобы не забить канал.
+    this.#pause = Math.min(200, Math.max(16, items.reduce((sum, o) => sum + weigh(o), 0) / 1000))
+    clearTimeout(this.#settle)
+    this.#settle = setTimeout(() => this.flush(), 120)
+    for (const o of loose) this.#unsure.add(o.id)
+  }
+  #unsure = new Set()
+
+  /** Всё, что ещё не дошло наверняка, уходит надёжным каналом */
+  flush() {
+    clearTimeout(this.#timer)
+    clearTimeout(this.#settle)
+    this.#timer = null
+    const items = [...new Set([...this.#outbox, ...this.#unsure])].map(id => this.items.get(id))
+    this.#outbox.clear()
+    this.#unsure.clear()
+    this.#moving.clear()
     this.#sendItems(items)
   }
 
-  #sendItems(items, to) {
+  #sendItems(items, to, loose) {
     // Картинки тяжёлые: режем на порции, чтобы рисование не ждало их.
     let pack = []
     let size = 0
     for (const item of items) {
-      const weight = item.src?.length ?? item.p?.length * 6 ?? 200
-      if (pack.length && size + weight > 200_000) { this.send({o: pack}, to); pack = []; size = 0 }
+      const weight = weigh(item)
+      if (pack.length && size + weight > 200_000) { this.send({o: pack}, to, loose); pack = []; size = 0 }
       pack.push(item)
       size += weight
     }
-    if (pack.length) this.send({o: pack}, to)
+    if (pack.length) this.send({o: pack}, to, loose)
   }
 
   merge(raws) {
@@ -152,6 +192,7 @@ export class Store extends EventTarget {
   }
 
   #changed(items, remote) {
+    this.#sorted = null
     this.dispatchEvent(new CustomEvent('change', {detail: {items, remote}}))
   }
 

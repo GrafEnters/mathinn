@@ -151,12 +151,13 @@ export function cleanParams(type, raw) {
   }))
 }
 
-let cache = {}
+// Последняя сетка каждой вкладки: плоская и объёмная не вытесняют друг друга.
+const cache = {}
 export function makeMesh(type, params) {
   const p = cleanParams(type, params)
   const key = type + JSON.stringify(p)
-  if (cache.key === key) return cache.mesh
   const flat = Object.hasOwn(FLAT, type)
+  if (cache[flat]?.key === key) return cache[flat].mesh
   const mesh = flat ? flatShape(type, p) : shape(type, p)
   if (flat) mesh.faces = [{i: mesh.v.map((_, i) => i)}]
   mesh.flat = flat
@@ -181,6 +182,6 @@ export function makeMesh(type, params) {
     mesh.axis = [[0, 0, Math.max(...zs)], [0, 0, type === 'octa' ? 0 : Math.min(...zs)]]
     mesh.center = mesh.axis[1]
   }
-  cache = {key, mesh}
+  cache[flat] = {key, mesh}
   return mesh
 }

@@ -15,7 +15,7 @@ export class Lesson {
   constructor({room, me, toast, help, send}) {
     this.room = room
     this.store = new Store(me, send)
-    const live = (data, to) => send(data, to)
+    const live = (data, to, loose) => send(data, to, loose)
     this.board = new Board($('board'), this.store, {send: live, toast, help})
     const toBoard = pic => {
       this.open('board')

@@ -5,9 +5,12 @@ import {EPS, add, along, cross, dot, far, height, len, lerp, mean, sub, unit} fr
 // размеров или сдвиге точки всё, что от них зависит, перестраивается само.
 //
 // Ссылки: v3 вершина, e5 ребро, f0 грань, c центр, остальное — id другого построения.
-// Виды (k): pt точка, seg отрезок, line прямая, alt высота, bis биссектриса, med медиана, cut сечение или секущая.
+// Виды (k): pt точка, seg отрезок, line прямая, alt высота, bis биссектриса, med медиана, cut сечение или секущая, copy копия части чертежа,
+// circ окружность с центром a: через точку b, до касания с линией to или радиусом r, tan касательная из точки a к окружности to.
+// Окружность самой фигуры — ссылка o.
+// Биссектриса бывает двух видов: из точки a до стороны to (на плоскости) или угла по трём точкам p, вершина вторая.
 
-export const KINDS = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut']
+export const KINDS = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut', 'copy', 'circ', 'tan']
 export const DROPS = ['alt', 'bis', 'med']
 export const MAX_CUTS = 6
 
@@ -44,6 +47,8 @@ export function planeOf([a, b, c]) {
   return {n: m, k: dot(m, a)}
 }
 
+/** Лежит ли доля t на линии: прямая бесконечна, луч (ray) только вперёд, отрезок до своих концов */
+export const within = (line, t) => line.inf || (t > -1e-4 && (line.ray || t < 1 + 1e-4))
 /** Общая точка двух прямых или null. Отрезок считается только до своих концов. */
 export function meet(p, q) {
   const [u, v, w] = [sub(p.b, p.a), sub(q.b, q.a), sub(p.a, q.a)]
@@ -52,8 +57,53 @@ export function meet(p, q) {
   if (d < 1e-6 * uu * vv) return null
   const [s, t] = [(uv * vw - vv * uw) / d, (uu * vw - uv * uw) / d]
   const [x, y] = [lerp(p.a, p.b, s), lerp(q.a, q.b, t)]
-  const on = (line, k) => line.inf || (k > -1e-4 && k < 1 + 1e-4)
-  return far(x, y) < 1e-3 && on(p, s) && on(q, t) ? x : null
+  return far(x, y) < 1e-3 && within(p, s) && within(q, t) ? x : null
+}
+
+/** Общая точка двух линий или окружностей. Их бывает две: w = 0 или 1 выбирает, какая. */
+export function crossing(p, q, w = 0) {
+  if (!p.r && !q.r) return meet(p, q)
+  if (p.r && q.r) {
+    const d = far(p.c, q.c)
+    const x = (d * d + p.r * p.r - q.r * q.r) / (2 * d)
+    const h = p.r * p.r - x * x
+    if (d < 1e-6 || h < -1e-6) return null
+    const u = unit(sub(q.c, p.c))
+    return add(add(p.c, u, x), [-u[1], u[0], 0], Math.sqrt(Math.max(0, h)) * (w ? -1 : 1))
+  }
+  const [line, round] = p.r ? [q, p] : [p, q]
+  const near = lerp(line.a, line.b, along(line.a, line.b, round.c))
+  const h = round.r * round.r - far(near, round.c) ** 2
+  if (h < -1e-6) return null
+  const x = add(near, unit(sub(line.b, line.a)), Math.sqrt(Math.max(0, h)) * (w ? -1 : 1))
+  const t = along(line.a, line.b, x)
+  return within(line, t) ? x : null
+}
+
+/** Где нарисованные окружности касаются сторон, линий и друг друга или пересекают их */
+export function contacts({mesh, lines, circles}) {
+  const found = []
+  const rounds = [...circles.values()]
+  const edges = mesh.round ? [] : mesh.edges.map(e => ({a: mesh.v[e.a], b: mesh.v[e.b]}))
+  rounds.forEach((circle, i) => {
+    if (!circle.item) return
+    for (const other of [...edges, ...lines.values(), ...rounds.filter((c, j) => j < i || !c.item)]) for (const w of [0, 1]) {
+      const p = crossing(circle, other, w)
+      if (p && !found.some(q => far(p, q) < 3e-3)) found.push(p)
+    }
+  })
+  return found
+}
+
+export const onCircle = ({c, r}, t) => [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t), 0]
+export const angleOn = ({c}, p) => Math.atan2(p[1] - c[1], p[0] - c[0])
+/** Касательная из точки p: где касается. on — сама точка лежит на окружности. Изнутри касательных нет. */
+export function touchOf(circle, p, w = 0) {
+  const d = far(circle.c, p)
+  const turn = angleOn(circle, p)
+  if (Math.abs(d - circle.r) < 2e-3) return {on: true, touch: onCircle(circle, turn)}
+  if (d < circle.r) return null
+  return {on: false, touch: onCircle(circle, turn + Math.acos(circle.r / d) * (w ? -1 : 1))}
 }
 
 // Стороны угла, который делит биссектриса: в вершине грани это её соседние рёбра, иначе лучи в концы отрезка.
@@ -80,6 +130,10 @@ export function resolve(mesh, items) {
   const drops = new Map()
   const cuts = []
   const flat = []
+  const copies = []
+  const circles = new Map()
+  const tangents = []
+  if (mesh.flat && mesh.round) circles.set('o', {c: mesh.center, r: Math.hypot(...mesh.v[0])})
   mesh.names.forEach((name, i) => name && pts.set(`v${i}`, {p: mesh.v[i], name}))
   if (mesh.center) pts.set('c', {p: mesh.center, name: 'O'})
   const lineOf = ref => {
@@ -94,8 +148,11 @@ export function resolve(mesh, items) {
     if (o.k === 'pt') {
       let p = null
       if (o.q.i) {
-        const [a, b] = o.q.i.map(lineOf)
-        p = a && b && meet(a, b)
+        const [a, b] = o.q.i.map(ref => lineOf(ref) ?? circles.get(ref))
+        p = a && b && crossing(a, b, o.q.w)
+      } else if (o.q.o) {
+        const circle = circles.get(o.q.o)
+        p = circle && onCircle(circle, o.q.t)
       } else if (o.q.s) {
         const line = lineOf(o.q.s)
         p = line && lerp(line.a, line.b, o.q.t)
@@ -111,6 +168,34 @@ export function resolve(mesh, items) {
       const plane = p.length === 3 ? planeOf(p) : len(d) > 1e-3 ? {n: unit([-d[1], d[0], 0]), k: dot(unit([-d[1], d[0], 0]), p[0])} : null
       if (plane) cuts.push({id: o.id, plane, p, item: o})
       else flat.push(o.id)
+    } else if (o.k === 'circ') {
+      const [c, b] = [pts.get(o.a)?.p, o.b && pts.get(o.b)?.p]
+      const line = o.to && lineOf(o.to)
+      if (!c || (o.b && !b) || (o.to && !line)) continue
+      const r = b ? far(b, c) : line ? far(c, lerp(line.a, line.b, along(line.a, line.b, c))) : o.r
+      if (r > 1e-2) circles.set(o.id, {c, r, item: o})
+    } else if (o.k === 'tan') {
+      const [p, circle] = [pts.get(o.a)?.p, circles.get(o.to)]
+      const found = p && circle && touchOf(circle, p, o.w)
+      if (!found) continue
+      const {on, touch} = found
+      const out = unit(sub(touch, circle.c))
+      const way = [-out[1], out[0], 0]
+      tangents.push({id: o.id, touch, way, c: circle.c, r: circle.r})
+      lines.set(o.id, on ? {a: touch, b: add(touch, way), inf: true, item: o} : {a: p, b: touch, inf: true, item: o})
+      if (!on) pts.set(o.id, {p: touch, name: o.n ?? '', item: o})
+    } else if (o.k === 'copy') {
+      const from = o.p.map(ref => pts.get(ref))
+      if (from.length > 2 && from.every(Boolean)) copies.push({id: o.id, item: o, poly: from.map(({p}) => add(p, [o.x, o.y, 0])), names: from.map(q => q.name)})
+    } else if (o.p) {
+      const [a, p, b] = o.p.map(ref => pts.get(ref)?.p)
+      if (!a || !p || !b || !isAngle(a, p, b)) continue
+      const rays = [a, b].map(q => unit(sub(q, p)))
+      // Биссектриса делит отрезок между сторонами угла в отношении этих сторон.
+      const foot = lerp(a, b, far(p, a) / (far(p, a) + far(p, b)))
+      drops.set(o.id, {item: o, p, line: {a, b}, rays, foot})
+      pts.set(o.id, {p: foot, name: o.n, item: o})
+      lines.set(o.id, {a: p, b: foot, ray: true, item: o})
     } else {
       const p = pts.get(o.a)?.p
       const line = lineOf(o.to)
@@ -131,11 +216,14 @@ export function resolve(mesh, items) {
       if (!drop.foot || far(p, drop.foot) < 1e-3) continue
       drops.set(o.id, drop)
       pts.set(o.id, {p: drop.foot, name: o.n, item: o})
-      lines.set(o.id, {a: p, b: drop.foot, item: o})
+      lines.set(o.id, {a: p, b: drop.foot, ray: o.k === 'bis', item: o})
     }
   }
-  return {mesh, items, pts, lines, drops, cuts, flat}
+  return {mesh, items, pts, lines, drops, cuts, flat, copies, circles, tangents}
 }
+
+/** Три точки образуют угол с вершиной p, а не лежат на одной прямой */
+export const isAngle = (a, p, b) => far(a, p) > 1e-3 && far(b, p) > 1e-3 && len(cross(unit(sub(a, p)), unit(sub(b, p)))) > 1e-3
 
 /** Построение и всё, что на нём держится */
 export function withHeirs(items, id) {
@@ -143,7 +231,7 @@ export function withHeirs(items, id) {
   for (let size = 0; size < gone.size;) {
     size = gone.size
     for (const o of items) {
-      const refs = [o.a, o.b, o.to, o.q?.s, ...(o.q?.i ?? []), ...(o.p ?? [])]
+      const refs = [o.a, o.b, o.to, o.q?.s, o.q?.o, ...(o.q?.i ?? []), ...(o.p ?? [])]
       if (refs.some(ref => gone.has(ref))) gone.add(o.id)
     }
   }
@@ -238,12 +326,15 @@ export function textOf(scene, o) {
       return (round[1] > round.at(-1) ? [round[0], ...round.slice(1).reverse()] : round).join('')
     }
     const other = items.find(x => x.id === ref)
-    return !other ? '?' : other.k === 'cut' ? other.p.map(name).join('') : name(other.a) + (other.b ? name(other.b) : other.n)
+    if (ref === 'o' || other?.k === 'circ') return 'окружность'
+    if (other?.k === 'tan' && !pts.has(ref)) return 'касательная'
+    return !other ? '?' : other.k === 'cut' ? other.p.map(name).join('') : other.p ? name(other.p[1]) + other.n : name(other.a) + (other.b ? name(other.b) : other.n)
   }
   switch (o.k) {
     case 'pt': {
       const {q, n} = o
       if (q.i) return `${n} = ${place(q.i[0])} ∩ ${place(q.i[1])}`
+      if (q.o) return `${n} на окружности`
       if (q.s) return `${n} на ${place(q.s)}`
       const edge = mesh.edges[q.e]
       if (!edge) return mesh.flat ? `Точка ${n}` : `${n} на ${mesh.round ? 'поверхности' : 'грани'}`
@@ -255,9 +346,19 @@ export function textOf(scene, o) {
     case 'line': return `Прямая ${place(o.id)}`
     case 'alt': return `Высота ${place(o.id)} к ${place(o.to)}`
     case 'med': return `Медиана ${place(o.id)} к ${place(o.to)}`
-    case 'bis': return `Биссектриса ${place(o.id)} к ${place(o.to)}`
+    case 'circ': return `Окружность с центром ${name(o.a)}${o.b ? ` через ${name(o.b)}` : o.to ? `, касается ${place(o.to)}` : ''}`
+    case 'tan': return pts.has(o.id) ? `Касательная ${name(o.a)}${name(o.id)}` : `Касательная в точке ${name(o.a)}`
+    case 'copy': return `Копия ${o.p.map(name).join('')}`
+    case 'bis': return o.p ? `Биссектриса ${place(o.id)} угла ${o.p.map(name).join('')}` : `Биссектриса ${place(o.id)} к ${place(o.to)}`
     default: return `${mesh.flat ? 'Секущая' : 'Сечение'} ${place(o.id)}`
   }
 }
 
-export const sceneOf = state => resolve(makeMesh(state.type, state.params), state.items)
+// Сцену спрашивают рисование, наводка и список: пока построения те же, она считается один раз.
+const scenes = new WeakMap()
+export function sceneOf({type, params, items}) {
+  const mesh = makeMesh(type, params)
+  let scene = scenes.get(items)
+  if (scene?.mesh !== mesh) scenes.set(items, scene = resolve(mesh, items))
+  return scene
+}

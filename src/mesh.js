@@ -17,6 +17,7 @@ const cleanState = raw => ({
   cam: Boolean(raw?.cam),
   screen: Boolean(raw?.screen),
   watching: raw?.watching !== false,
+  fast: Boolean(raw?.fast),
   views: raw?.views && typeof raw.views === 'object' ? raw.views : {}
 })
 
@@ -39,7 +40,7 @@ export class Mesh extends EventTarget {
 
   constructor({room, state, turn, relayOnly, only}) {
     super()
-    this.#state = state
+    this.#state = {...state, fast: true}
     const [roomId] = room.split('.')
     for (const [net, join, urls] of NETWORKS) {
       if (only && only !== net) continue
@@ -129,12 +130,29 @@ export class Mesh extends EventTarget {
     const changed = wish(peer.state) !== wish(state)
     peer.state = state
     if (changed) this.retune(peer)
+    this.#fast(peer, net)
     this.#emit(isNew ? 'join' : 'state', {peer})
     if (!peer.active) this.#activate(peer, net)
     for (const [kind, stream] of Object.entries(this.#early.get(key) ?? {})) {
       this.#emit('stream', {peer, kind, stream})
     }
     this.#early.delete(key)
+  }
+
+  // Второй канал, без повторов и очереди: потерянный кусочек движения не задерживает следующие.
+  // Согласован заранее по номеру, поэтому нового сговора о соединении не требует.
+  #fast(peer, net) {
+    const connection = peer.state.fast && this.connection(peer, net)
+    if (!connection || connection.fast) return
+    try {
+      const channel = connection.fast = connection.createDataChannel('fast', {negotiated: true, id: 100, ordered: false, maxRetransmits: 0})
+      channel.onmessage = ({data}) => {
+        if (typeof data !== 'string' || data.length > 20_000 || !this.peers.has(peer.id)) return
+        try { this.#emit('sync', {peer: this.peers.get(peer.id), data: JSON.parse(data)}) } catch (error) { console.warn('Быстрый канал', error) }
+      }
+    } catch (error) {
+      console.warn('Быстрый канал не открылся', error)
+    }
   }
 
   #lose(net, peerId) {
@@ -234,8 +252,17 @@ export class Mesh extends EventTarget {
     this.#broadcast('sound', name)
   }
 
-  sync(data, to) {
-    this.#broadcast('sync', data, to)
+  /** loose: промежуточное положение, его можно потерять */
+  sync(data, to, loose) {
+    if (!loose) return this.#broadcast('sync', data, to)
+    const body = JSON.stringify(data)
+    for (const peer of this.peers.values()) {
+      if (to && peer.id !== to) continue
+      const channel = peer.state.fast && this.connection(peer)?.fast
+      // Канал не успевает: лучше пропустить кадр, чем копить очередь.
+      if (channel?.readyState === 'open' && body.length < 15_000) { if (channel.bufferedAmount < 30_000) channel.send(body) }
+      else this.#broadcast('sync', data, peer.id)
+    }
   }
 
   leave() {

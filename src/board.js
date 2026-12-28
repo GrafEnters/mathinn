@@ -258,7 +258,7 @@ export class Board {
     this.#viewTimer ??= setTimeout(() => {
       this.#viewTimer = null
       for (const id of this.#followers) this.send({v: this.#area(), h: this.#hop}, id)
-    }, 33)
+    }, 16)
   }
 
   #showLeader() {
@@ -850,9 +850,9 @@ export class Board {
 
   #tellCursor(x, y) {
     const now = performance.now()
-    if (now - this.#lastCursor < 40) return
+    if (now - this.#lastCursor < 15) return
     this.#lastCursor = now
-    this.send({c: [Math.round(x), Math.round(y)], on: 'board'})
+    this.send({c: [Math.round(x), Math.round(y)], on: 'board'}, undefined, true)
   }
 
   // Линия уходит кусочками, пока её ведут: собеседник видит движение руки.
@@ -864,7 +864,7 @@ export class Board {
       const p = a.o.p.slice(a.sent)
       if (p.length) this.send({i: {id: a.o.id, c: a.o.c, w: a.o.w, at: a.sent, p}})
       a.sent = a.o.p.length
-    }, 33)
+    }, 16)
   }
 
   cursor(peer, x, y) {

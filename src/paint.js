@@ -26,7 +26,7 @@ export function paintSolid(ctx, items, x, y, k, s = 1) {
     ctx.globalAlpha = o.a ?? 1
     if (o.k === 'f' || o.k === 'l') {
       const path = new Path2D()
-      for (const d of o.d) poly(path, at(d), o.k === 'f')
+      for (const d of o.d) poly(path, at(d))
       if (o.k === 'f') {
         ctx.fillStyle = o.c
         ctx.fill(path, o.eo ? 'evenodd' : 'nonzero')
@@ -130,7 +130,7 @@ function paintFlat(ctx, o) {
     if (image) ctx.drawImage(image, o.x, o.y, o.w, o.h)
     else { ctx.fillStyle = '#ded3f7'; ctx.fillRect(o.x, o.y, o.w, o.h) }
   } else if (o.t === 'pic') {
-    paintSolid(ctx, o.d, o.x + o.w / 2, o.y + o.h / 2, o.w / 4, o.w / 520)
+    paintSolid(ctx, o.d, o.x + o.w / 2, o.y + o.h / 2, o.w / (o.u ?? 4), o.w / 130 / (o.u ?? 4))
   } else {
     ctx.strokeStyle = o.c
     ctx.lineWidth = o.w

@@ -1,8 +1,8 @@
 // Геометрия без библиотек. Объёмные фигуры выпуклые, проекция параллельная, как в учебнике; плоские — та же сетка, вид сверху.
 // На выходе список простых примитивов: его рисует и окно фигур, и доска.
-import {clipFace, describe, freeName, meet, sceneOf, sectionOf, planeAxes, usedNames} from './build.js'
+import {angleOn, clipFace, contacts, crossing, describe, freeName, onCircle, sceneOf, sectionOf, planeAxes, usedNames, within} from './build.js'
 import {ROUND} from './shapes.js'
-import {EPS, TAU, add, along, dot, far, height, lerp, mean, sub, unit} from './vec.js'
+import {EPS, TAU, add, along, dot, far, height, len, lerp, mean, sub, unit} from './vec.js'
 
 export function camera(yaw, pitch) {
   const [c, s, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)]
@@ -46,12 +46,13 @@ const INK = '#1d0c4a'
 const BODY = '#7cc8ff'
 const BUILT = '#43229a'
 const GLOW = '#ffd83d'
+const COPY = '#ffc38a'
 // У каждого сечения свой цвет: плоскость снаружи и само сечение.
 export const HUES = [['#ff8cc3', '#ff6257'], ['#8ff0b5', '#14a86a'], ['#ffc38a', '#f07a12'], ['#d3b5ff', '#a34dff'], ['#9fe7f0', '#1597a8'], ['#dcc9a4', '#96652a']]
 
-/** Видимая часть прямой: за концы отрезка она выходит немного, на плоскости — до края рисунка. */
+/** Видимая часть прямой: за концы отрезка она выходит немного, на плоскости — до края рисунка. Луч в объёме выходит из фигуры наружу. */
 function reachOf(mesh, line) {
-  if (!line.inf) return [line.a, line.b]
+  if (!line.inf && !line.ray) return [line.a, line.b]
   const d = unit(sub(line.b, line.a))
   const [past, edge] = [0.45, 2]
   const go = (p, sign) => {
@@ -59,42 +60,64 @@ function reachOf(mesh, line) {
     const room = [0, 1].map(i => (Math.abs(d[i]) < 1e-9 ? Infinity : (Math.sign(d[i] * sign) * edge - p[i]) / (d[i] * sign)))
     return add(p, d, sign * Math.max(past, Math.min(...room)))
   }
-  return [go(line.a, -1), go(line.b, 1)]
+  if (line.ray && !mesh.flat) {
+    const exit = Math.min(...mesh.faces.map(f => { const k = dot(f.n, d); return k > 1e-6 ? (f.k - dot(f.n, line.a)) / k : Infinity }))
+    return [line.a, add(line.a, d, Math.max(far(line.a, line.b), exit) + 0.3)]
+  }
+  return [line.ray ? line.a : go(line.a, -1), go(line.b, 1)]
 }
 
-/** Закрыта ли точка телом фигуры: луч от неё к глазу идёт сквозь выпуклое тело. */
-function hiddenBy(halves, toward) {
+/**
+ * Какая часть отрезка закрыта телом фигуры: [от, до] в долях или null.
+ * Луч к глазу проходит в теле путь, который вдоль отрезка меняется как выпуклая вверх ломаная. Поэтому закрытая часть
+ * одна, а её края находятся касательными за несколько шагов, без перебора точек.
+ */
+function shadeOf(halves, toward) {
+  const n = halves.length
   const lean = halves.map(h => dot(h.n, toward))
-  return p => {
-    let [lo, hi] = [0, Infinity]
-    for (let i = 0; i < halves.length; i++) {
-      const room = halves[i].k - dot(halves[i].n, p)
-      if (Math.abs(lean[i]) < 1e-9) { if (room < 1e-7) return false }
-      else if (lean[i] > 0) hi = Math.min(hi, room / lean[i])
-      else lo = Math.max(lo, room / lean[i])
-      if (hi - lo < 1e-4) return false
+  const [base, slope] = [new Float64Array(n), new Float64Array(n)]
+  const thin = 1e-4
+  let grow = 0
+  const depth = u => {
+    let [lo, hi, dlo, dhi] = [0, Infinity, 0, 0]
+    let [side, dside] = [Infinity, 0]
+    for (let i = 0; i < n; i++) {
+      const l = lean[i]
+      const room = base[i] + slope[i] * u
+      if (l < 1e-9 && l > -1e-9) { if (room < side) { side = room; dside = slope[i] } }
+      else if (l > 0) { if (room < hi * l) { hi = room / l; dhi = slope[i] / l } }
+      else if (room < lo * l) { lo = room / l; dlo = slope[i] / l }
     }
-    return true
+    // Вдоль самой стенки идти можно, снаружи неё нельзя.
+    side += thin - 1e-7
+    if (side < hi - lo) { grow = dside; return side }
+    grow = dhi - dlo
+    return hi - lo
   }
-}
-
-/** Делит отрезок на видимые и закрытые куски */
-function split([a, b], hidden) {
-  const n = 40
-  const out = []
-  let start = 0
-  let now = hidden(lerp(a, b, 0.5 / n))
-  for (let i = 1; i <= n; i++) {
-    const next = i < n ? hidden(lerp(a, b, (i + 0.5) / n)) : !now
-    if (next === now) continue
-    let [lo, hi] = [(i - 0.5) / n, (i + 0.5) / n]
-    if (i < n) for (let j = 0; j < 12; j++) { const m = (lo + hi) / 2; if (hidden(lerp(a, b, m)) === now) lo = m; else hi = m }
-    const end = i < n ? lo : 1
-    out.push([now, [lerp(a, b, start), lerp(a, b, end)]])
-    start = end
-    now = next
+  const edge = (u, way) => {
+    for (let i = 0; i < 60; i++) {
+      const d = depth(u)
+      if (d >= thin - 1e-10) return u
+      if (!(grow * way > 1e-12)) return null
+      u += (thin - d) / grow
+      if (u < 0 || u > 1) return null
+    }
+    return u
   }
-  return out
+  return (a, b) => {
+    const d = sub(b, a)
+    for (let i = 0; i < n; i++) {
+      base[i] = halves[i].k - dot(halves[i].n, a)
+      slope[i] = -dot(halves[i].n, d)
+    }
+    const from = edge(0, 1)
+    if (from === null) return null
+    const to = edge(1, -1) ?? from
+    // Обрывки короче толщины линии не нужны.
+    const crumb = 0.005 / (len(d) || 1)
+    if (to - from < crumb) return null
+    return [from < crumb ? 0 : from, to > 1 - crumb ? 1 : to]
+  }
 }
 
 /**
@@ -106,12 +129,30 @@ function split([a, b], hidden) {
  */
 export function drawSolid(state, {glow = [], ghosts = []} = {}) {
   const scene = sceneOf(ghosts.length ? {...state, items: [...state.items, ...ghosts]} : state)
-  const {mesh, pts, lines, drops} = scene
+  const body = bodyOf(state, scene)
+  const list = drawBuilt(state, scene, body, glow, ghosts)
+  return {...scene, base: body.list, list: [...body.list, ...list], cuts: body.cuts, gone: body.gone}
+}
+
+// Тело с сечениями — самая тяжёлая часть рисунка. Пока тянут точку, которая сечений не держит, оно не меняется.
+const bodies = {}
+function bodyOf(state, scene) {
+  const {mesh} = scene
+  const key = JSON.stringify([mesh.flat || [state.yaw, state.pitch], state.faces, state.plane, state.section, state.axis, scene.cuts.map(c => [c.id, c.p, c.item.h, c.item.cut])])
+  const was = bodies[mesh.flat]
+  if (was?.mesh === mesh && was.key === key) return was
+  return bodies[mesh.flat] = {mesh, key, ...drawBody(state, scene)}
+}
+
+const painter = (list, xy) => (segments, style) => segments.length && list.push({k: 'l', d: chain(segments.map(s => s.map(xy))), ...style})
+
+function drawBody(state, scene) {
+  const {mesh} = scene
   const cam = cameraOf(mesh, state)
   const {xy, toward} = cam
   const list = []
   const flat = poly => poly.flatMap(p => xy(p))
-  const line = (segments, style) => segments.length && list.push({k: 'l', d: chain(segments.map(s => s.map(xy))), ...style})
+  const line = painter(list, xy)
   const front = mesh.faces.map(f => dot(f.n, toward) > 1e-6)
   const cuts = scene.cuts.map(c => ({...c, ...sectionOf(mesh, c.plane), hue: HUES[c.item.h] ?? HUES[0]}))
     .map(c => ({...c, info: describe(mesh, c.plane, c)}))
@@ -217,21 +258,40 @@ export function drawSolid(state, {glow = [], ghosts = []} = {}) {
     }
   }
 
-  // ---------- Построения ----------
+  const shade = mesh.flat ? () => null : shadeOf([...mesh.faces, ...kept.map(k => ({n: k.plane.n.map(x => -x * k.side), k: -k.plane.k * k.side}))], toward)
+  return {list, cuts, gone, keep, shade}
+}
 
+// ---------- Построения ----------
+
+function drawBuilt(state, scene, {cuts, gone, keep, shade}, glow, ghosts) {
+  const {mesh, pts, lines, drops} = scene
+  const {xy} = cameraOf(mesh, state)
+  const list = []
+  const flat = poly => poly.flatMap(p => xy(p))
+  const line = painter(list, xy)
   const ghostIds = new Set(ghosts.map(o => o.id))
   const lit = new Set(glow)
-  const covered = mesh.flat ? () => false : hiddenBy([...mesh.faces, ...kept.map(k => ({n: k.plane.n.map(x => -x * k.side), k: -k.plane.k * k.side}))], toward)
   // Сквозь непрозрачные стенки внутренние линии почти не видны, как и дальние рёбра.
   const through = Math.min(1, (1 - state.faces) * 2.5 + 0.12)
   const stroke = (segment, style = {}) => {
     const s = keep(segment)
     if (!s || far(...s) < 1e-6) return
     const look = {c: BUILT, w: 2.6, a: 1, ...style}
-    const [seen, shut] = [[], []]
-    for (const [under, piece] of split(s, covered)) (under ? shut : seen).push(piece)
-    line(shut, {...look, w: look.w * 0.8, dash: 1, a: look.a * through})
-    line(seen, look)
+    const {seen, shut} = strokes.get(look.w + look.c + look.a) ?? strokes.set(look.w + look.c + look.a, {look, seen: [], shut: []}).get(look.w + look.c + look.a)
+    const under = shade(...s)
+    if (!under) return seen.push(s)
+    const [p, q] = under.map(t => lerp(...s, t))
+    if (under[0] > 0) seen.push([s[0], p])
+    shut.push([p, q])
+    if (under[1] < 1) seen.push([q, s[1]])
+  }
+  // Линии одного вида рисуются одним росчерком, а не каждая отдельно.
+  const strokes = new Map()
+  const flush = () => {
+    for (const {look, shut} of strokes.values()) line(shut, {...look, w: look.w * 0.8, dash: 1, a: look.a * through})
+    for (const {look, seen} of strokes.values()) line(seen, look)
+    strokes.clear()
   }
   for (const ref of lit) {
     const edge = /^e\d+$/.test(ref) && mesh.edges[ref.slice(1)]
@@ -241,8 +301,21 @@ export function drawSolid(state, {glow = [], ghosts = []} = {}) {
     if (poly?.length > 2) list.push({k: 'f', d: [flat(poly)], c: GLOW, a: 0.55})
     const own = edge ? {a: mesh.v[edge.a], b: mesh.v[edge.b]} : lines.get(ref) ?? (mesh.flat && cut ? {a: cut.p[0], b: cut.p[1], inf: true} : null)
     if (own) line([reachOf(mesh, own)], {c: GLOW, w: 9, a: 0.85})
+    if (scene.circles.has(ref)) line(ringOf(scene.circles.get(ref)), {c: GLOW, w: 9, a: 0.85})
   }
   for (const [id, own] of lines) stroke(reachOf(mesh, own), ghostIds.has(id) ? {a: 0.5} : {})
+  for (const [id, circle] of scene.circles) if (circle.item) for (const s of ringOf(circle)) stroke(s, ghostIds.has(id) ? {a: 0.5} : {})
+  flush()
+  // Касательная перпендикулярна радиусу в точке касания.
+  for (const {id, touch, way, c, r} of scene.tangents) {
+    const thin = {c: BUILT, w: 1.8, a: ghostIds.has(id) ? 0.5 : 1}
+    const size = Math.min(0.14, r / 3)
+    const back = unit(sub(c, touch))
+    const seen = keep([c, touch])
+    if (seen) line([seen], {...thin, w: 1.6, dash: 1})
+    const [x, y, z] = [add(touch, way, size), add(add(touch, way, size), back, size), add(touch, back, size)]
+    if (!gone(touch)) line([[x, y], [y, z]], thin)
+  }
 
   // Знаки как в тетради: прямой угол у высоты, чёрточки у медианы, дужки у биссектрисы.
   const count = {bis: 0, med: 0}
@@ -253,6 +326,7 @@ export function drawSolid(state, {glow = [], ghosts = []} = {}) {
     const size = Math.min(0.14, far(p, foot) / 3)
     if (base) {
       const t = along(base.a, base.b, foot)
+      if (item.p && !joined(mesh, lines, base)) line([[base.a, base.b]], {...thin, w: 1.4, dash: 1})
       if (!base.inf && (t < -1e-4 || t > 1 + 1e-4)) line([[t < 0 ? base.a : base.b, foot]], {...thin, w: 1.6, dash: 1})
     } else if (plane.pts && !gone(foot)) {
       // Основание высоты мимо грани: пунктир показывает, где она лежит в плоскости.
@@ -288,15 +362,24 @@ export function drawSolid(state, {glow = [], ghosts = []} = {}) {
       }
     }
   }
+  flush()
+
+  for (const {id, poly} of scene.copies) {
+    const d = flat(poly)
+    const shut = [[...d, d[0], d[1]]]
+    if (lit.has(id)) list.push({k: 'l', d: shut, c: GLOW, w: 9, a: 0.85})
+    if (state.faces > 0) list.push({k: 'f', d: [d], c: COPY, a: state.faces})
+    list.push({k: 'l', d: shut, c: INK, w: 2.8})
+  }
 
   // ---------- Точки и подписи ----------
 
   // Подписи отодвигаются от центра фигуры, чтобы не лежать на рёбрах.
   const [cx, cy] = xy(mesh.flat ? mean(mesh.v) : [0, 0, 0])
   const taken = []
-  const label = (p, v, c) => {
+  const label = (p, v, c, [mx, my] = [cx, cy]) => {
     const [x, y] = xy(p)
-    const out = Math.hypot(x - cx, y - cy) < 1e-6 ? -Math.PI / 2 : Math.atan2(y - cy, x - cx)
+    const out = Math.hypot(x - mx, y - my) < 1e-6 ? -Math.PI / 2 : Math.atan2(y - my, x - mx)
     // Если место занято другой подписью, буква обходит точку по кругу.
     const spots = [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, Math.PI].map(turn => [Math.cos(out + turn), Math.sin(out + turn)])
     const open = ([dx, dy]) => taken.every(([tx, ty]) => Math.hypot(x + dx * 0.1 - tx, y + dy * 0.1 - ty) > 0.12)
@@ -325,14 +408,40 @@ export function drawSolid(state, {glow = [], ghosts = []} = {}) {
       label(mark.p, name, mix(c.hue[1], -0.35))
     }
   }
+  for (const p of contacts(scene)) if (!gone(p) && ![...spots, ...mesh.v].some(q => far(p, q) < 3e-3)) dotAt(p, 4.5, '#c8a4ff')
   for (const ref of lit) if (pts.has(ref)) dotAt(pts.get(ref).p, 11, GLOW)
   for (const [ref, {p, name, item}] of own) {
     // Свободную точку можно тянуть, она крупная и жёлтая. Построенная сама стоит на месте.
     dotAt(p, item.k === 'pt' && !item.q.i ? 7 : 5, item.k === 'pt' && !item.q.i ? '#ffd83d' : '#c8a4ff', ghostIds.has(ref) ? 0.6 : 0)
     label(p, name, BUILT)
   }
-  return {...scene, list, cuts, gone}
+  for (const {poly, names} of scene.copies) poly.forEach((p, i) => label(p, names[i], INK, xy(mean(poly))))
+  return list
 }
+
+const ringOf = circle => Array.from({length: 96}, (_, i) => [onCircle(circle, TAU * i / 96), onCircle(circle, TAU * (i + 1) / 96)])
+
+/** Нарисованная окружность под мышкой */
+export function circleNear(scene, x, y, scale, reach = 12) {
+  let best = null
+  for (const [ref, {c, r, item}] of scene.circles) {
+    const miss = Math.abs(Math.hypot(x - c[0], -y - c[1]) - r) * scale
+    if (item && miss < reach && (!best || miss < best.miss)) best = {ref, miss}
+  }
+  return best?.ref ?? null
+}
+
+/** Проведена ли уже линия между концами отрезка: ребро или построение */
+const joined = (mesh, lines, {a, b}) => {
+  const on = (own, p) => {
+    const t = along(own.a, own.b, p)
+    return within(own, t) && far(p, lerp(own.a, own.b, t)) < 1e-4
+  }
+  return [...mesh.edges.filter(e => !e.soft).map(e => ({a: mesh.v[e.a], b: mesh.v[e.b]})), ...lines.values()].some(own => on(own, a) && on(own, b))
+}
+
+/** Копия под мышкой */
+export const copyAt = (scene, x, y) => scene.copies.findLast(c => inPoly(c.poly, x, -y))?.id ?? null
 
 const sideNormal = (plane, a, b) => {
   const d = sub(b, a)
@@ -423,19 +532,21 @@ export function lineNear(state, scene, x, y, scale, {reach = 12, edges = false, 
 export function spotAt(state, scene, x, y, scale, reach) {
   const ref = pointNear(state, scene, x, y, scale, reach)
   if (ref) return {ref, p: scene.pts.get(ref).p}
-  const {mesh, lines} = scene
+  const {mesh, lines, circles} = scene
   const {xy} = cameraOf(mesh, state)
-  const all = [...lines]
+  // Пересечение под мышкой бывает только у линий, которые сами проходят рядом.
+  const close = ([, own]) => own.r ? Math.abs(Math.hypot(x - own.c[0], -y - own.c[1]) - own.r) * scale < 14 : onScreen(...reachOf(mesh, own).map(xy), x, y)?.miss * scale < 14
+  const all = [...lines, ...circles].filter(close)
   if (all.length) {
-    const edges = mesh.round ? [] : mesh.edges.map((e, i) => [`e${i}`, {a: mesh.v[e.a], b: mesh.v[e.b]}])
+    const edges = mesh.round ? [] : mesh.edges.map((e, i) => [`e${i}`, {a: mesh.v[e.a], b: mesh.v[e.b]}]).filter(close)
     let best = null
     all.forEach(([id, own], i) => {
-      for (const [other, line] of [...all.slice(i + 1), ...edges]) {
-        const p = meet(own, line)
+      for (const [other, line] of [...all.slice(i + 1), ...edges]) for (const w of own.r || line.r ? [0, 1] : [0]) {
+        const p = crossing(own, line, w)
         if (!p) continue
         const [px, py] = xy(p)
         const miss = Math.hypot(px - x, py - y) * scale
-        if (miss < 13 && (!best || miss < best.miss)) best = {miss, q: {i: [id, other]}, p}
+        if (miss < 13 && (!best || miss < best.miss)) best = {miss, q: {i: [id, other], ...(w ? {w} : {})}, p}
       }
     })
     if (best) return best
@@ -446,6 +557,11 @@ export function spotAt(state, scene, x, y, scale, reach) {
       const snap = SNAPS.find(s => Math.abs(s - t) * Math.hypot(xy(b)[0] - xy(a)[0], xy(b)[1] - xy(a)[1]) * scale < 9)
       t = snap ?? t
       return {q: {s: near.ref, t}, p: lerp(a, b, t)}
+    }
+    const round = all.find(([, own]) => own.r)
+    if (round) {
+      const t = angleOn(round[1], [x, -y])
+      return {q: {o: round[0], t}, p: onCircle(round[1], t)}
     }
   }
   const q = pick(state, x, y, scale)

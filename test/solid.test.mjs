@@ -1,3 +1,4 @@
+import {contacts} from '../src/build.js'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {MAX_CUTS, pointAt, sceneOf, textOf, withHeirs} from '../src/build.js'
@@ -158,6 +159,89 @@ test('биссектриса угла четырёхугольника берё�
   assert.ok(near(s.pts.get('l-').p, [A[0] + D[1] - A[1], D[1], 0]))
 })
 
+test('биссектриса угла по трём точкам в объёме', () => {
+  const s = build('pyramid', m => [
+    {id: 'b-', k: 'bis', p: [at(m, 'A'), at(m, 'S'), at(m, 'B')], n: 'L'},
+    {id: 'd-', k: 'bis', p: [at(m, 'A'), at(m, 'B'), at(m, 'C')], n: 'L'},
+    {id: 'x-', k: 'bis', p: [at(m, 'A'), at(m, 'A'), at(m, 'C')], n: 'L'}
+  ])
+  const v = n => s.mesh.v[s.mesh.names.indexOf(n)]
+  const cos = (a, p, b) => { const [u, w] = [a, b].map(q => q.map((x, i) => x - p[i])); return u.reduce((t, x, i) => t + x * w[i], 0) / Math.hypot(...u) / Math.hypot(...w) }
+  for (const [id, a, p, b] of [['b-', 'A', 'S', 'B'], ['d-', 'A', 'B', 'C']]) {
+    const L = s.pts.get(id).p
+    assert.ok(Math.abs(cos(v(a), v(p), L) - cos(v(b), v(p), L)) < 1e-9)
+  }
+  assert.equal(s.drops.has('x-'), false)
+  assert.equal(textOf(s, s.items[0]), 'Биссектриса SL угла ASB')
+  assert.ok(!/null|NaN/.test(JSON.stringify(drawSolid({...state('pyramid'), items: s.items}).list)))
+})
+
+test('биссектриса — луч: за сторону идёт, назад нет', () => {
+  const s = build('tri', m => [
+    {id: 'l-', k: 'bis', a: at(m, 'A'), to: side(m, 'BC'), n: 'L'},
+    {id: 'p-', k: 'pt', n: 'P', q: {s: 'l-', t: 1.5}}, {id: 'q-', k: 'pt', n: 'Q', q: {s: 'l-', t: -0.5}},
+    {id: 'x-', k: 'pt', n: 'X', q: {x: 0, y: -3}},
+    {id: 'a-', k: 'line', a: 'p-', b: 'x-'}, {id: 'b-', k: 'line', a: 'q-', b: 'x-'},
+    {id: 'i-', k: 'pt', n: 'I', q: {i: ['l-', 'a-']}}, {id: 'j-', k: 'pt', n: 'J', q: {i: ['l-', 'b-']}}
+  ])
+  assert.ok(near(s.pts.get('i-').p, s.pts.get('p-').p))
+  assert.equal(s.pts.has('j-'), false)
+})
+
+test('копия повторяет исходные точки', () => {
+  const make = m => [{id: 'h-', k: 'alt', a: at(m, 'C'), to: side(m, 'AB'), n: 'H'}, {id: 'c-', k: 'copy', p: [at(m, 'A'), 'h-', at(m, 'C')], x: 4, y: 0}]
+  for (const params of [defaults('tri'), {...defaults('tri'), x2: 0.7, y2: 1.5}]) {
+    const s = build('tri', make, params)
+    const want = [s.mesh.v[0], s.pts.get('h-').p, s.mesh.v[2]].map(p => [p[0] + 4, p[1], 0])
+    s.copies[0].poly.forEach((p, i) => assert.ok(near(p, want[i])))
+    assert.equal(textOf(s, s.items[1]), 'Копия AHC')
+  }
+})
+
+test('окружность, пересечения и касательные', () => {
+  const s = build('tri', m => [
+    {id: 'k-', k: 'pt', n: 'K', q: {x: 0, y: 0}}, {id: 'p-', k: 'pt', n: 'P', q: {x: 2, y: 0}}, {id: 'i-', k: 'pt', n: 'I', q: {x: 0.2, y: 0}},
+    {id: 'o-', k: 'circ', a: 'k-', r: 1}, {id: 'v-', k: 'circ', a: 'k-', b: at(m, 'A'), r: 1},
+    {id: 't-', k: 'tan', a: 'p-', to: 'o-', w: 0, n: 'N'}, {id: 'u-', k: 'tan', a: 'p-', to: 'o-', w: 1, n: 'Q'}, {id: 'z-', k: 'tan', a: 'i-', to: 'o-', w: 0, n: 'R'},
+    {id: 'e-', k: 'pt', n: 'E', q: {o: 'o-', t: 1}}, {id: 'g-', k: 'tan', a: 'e-', to: 'o-', w: 0},
+    {id: 'l-', k: 'line', a: 'k-', b: 'p-'}, {id: 'x-', k: 'pt', n: 'X', q: {i: ['l-', 'o-'], w: 1}}
+  ])
+  assert.ok(near(s.pts.get('t-').p, [0.5, Math.sqrt(3) / 2, 0]))
+  assert.ok(near(s.pts.get('u-').p, [0.5, -Math.sqrt(3) / 2, 0]))
+  assert.equal(s.lines.has('z-'), false)
+  const g = s.lines.get('g-')
+  assert.ok(Math.abs((g.b[0] - g.a[0]) * Math.cos(1) + (g.b[1] - g.a[1]) * Math.sin(1)) < 1e-9)
+  assert.ok(near(s.pts.get('x-').p, [-1, 0, 0]))
+  assert.ok(Math.abs(s.circles.get('v-').r - Math.hypot(1.3, 0.9)) < 1e-9)
+  assert.deepEqual(['v-', 't-', 'g-', 'x-'].map(id => textOf(s, s.items.find(o => o.id === id))), ['Окружность с центром K через A', 'Касательная PN', 'Касательная в точке E', 'X = KP ∩ окружность'])
+  assert.ok(!/null|NaN/.test(JSON.stringify(drawSolid({...state('tri'), items: s.items}).list)))
+})
+
+test('окружность касается стороны и других окружностей, точки отмечены', () => {
+  const s = build('rect', m => [
+    {id: 'k-', k: 'pt', n: 'K', q: {x: 0, y: 0}}, {id: 'o-', k: 'circ', a: 'k-', to: side(m, 'AB'), r: 9},
+    {id: 'p-', k: 'pt', n: 'P', q: {x: 1.7, y: 0}}, {id: 'u-', k: 'circ', a: 'p-', r: 0.85}
+  ], {a: 3.4, b: 1.7})
+  assert.ok(Math.abs(s.circles.get('o-').r - 0.85) < 1e-9)
+  const all = contacts(s)
+  // Низ, верх, касание окружностей, вторая окружность со сторонами в трёх точках.
+  for (const p of [[0, -0.85, 0], [0, 0.85, 0], [0.85, 0, 0], [1.7, 0.85, 0], [1.7, -0.85, 0]]) assert.ok(all.some(q => dist(p, q) < 1e-3), String(p))
+  assert.equal(all.length, 5)
+  assert.equal(textOf(s, s.items[1]), 'Окружность с центром K, касается AB')
+})
+
+test('невидимая часть отрезка находится точно', () => {
+  // Диагональ куба вся внутри, отрезок из видимой вершины наружу весь снаружи.
+  const s = build('cube', m => [{id: 'a-', k: 'seg', a: at(m, 'A'), b: at(m, 'C₁')}])
+  for (const type of ['cube', 'sphere', 'cylinder']) for (const yaw of [0.3, 1.2, 2.7, 4]) {
+    const items = type === 'cube' ? s.items : [{id: 'p-', k: 'pt', n: 'K', q: {f: 3, k: 1, u: 0.3, v: 0.3}}, {id: 'q-', k: 'pt', n: 'L', q: {f: 40, k: 1, u: 0.3, v: 0.3}}, {id: 'a-', k: 'seg', a: 'p-', b: 'q-'}]
+    const view = {...state(type), items, yaw, pitch: 0.4}
+    const drawn = drawSolid(view)
+    const inside = drawn.list.slice(drawn.base.length).filter(o => o.k === 'l' && o.dash)
+    assert.equal(inside.length, 1, `${type} ${yaw}`)
+  }
+})
+
 test('высота пирамиды: к основанию и к ребру', () => {
   const s = build('pyramid', m => [
     {id: 'h-', k: 'alt', a: at(m, 'S'), to: 'f0', n: 'H'},
@@ -275,6 +359,6 @@ test('чужие построения с мусором очищаются', () 
   assert.equal(cleanObject({id: 'x', t: 'geo', k: 'evil'}), null)
   const o = cleanObject({id: 'x', t: 'geo', k: 'cut', p: ['<b>', 5, null, 7], h: 99, cut: 50, on: 'x'})
   assert.deepEqual([o.p.length, o.p[0], o.h, o.cut, o.on], [3, '-', MAX_CUTS - 1, 1, 'solid'])
-  const junk = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut'].map((k, i) => cleanObject({id: `j${i}-`, t: 'geo', k, a: `j${i}-`, to: 'e999', b: 'v999', p: ['f1'], q: {i: ['j0-', 'j0-']}, n: '<b>'}))
+  const junk = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut', 'copy', 'circ', 'tan'].map((k, i) => cleanObject({id: `j${i}-`, t: 'geo', k, a: `j${i}-`, to: 'e999', b: 'v999', p: ['f1'], q: {i: ['j0-', 'j0-']}, n: '<b>'}))
   assert.ok(drawSolid({...state('cube'), items: junk}).list.length)
 })

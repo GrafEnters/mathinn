@@ -13,6 +13,7 @@
     "test:figures": "node test/figures.mjs",
     "test:lesson": "node test/lesson.mjs",
     "test:past": "node test/past.mjs",
+    "test:speed": "node test/speed.mjs",
     "test:together": "node test/together.mjs"
   },
   "dependencies": {

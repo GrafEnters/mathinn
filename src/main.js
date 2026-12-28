@@ -531,7 +531,7 @@ async function enter(event) {
     $('call').hidden = false
     $('call').classList.toggle('no-side', matchMedia('(max-width: 860px), (max-height: 500px)').matches)
     $('invite').classList.remove('calm')
-    lesson = new Lesson({room: link.room, me: name + random(6), toast, help: () => $('keys').showModal(), send: (data, to) => mesh?.sync(data, to)})
+    lesson = new Lesson({room: link.room, me: name + random(6), toast, help: () => $('keys').showModal(), send: (data, to, loose) => mesh?.sync(data, to, loose)})
     await lesson.load()
     const debug = new URLSearchParams(location.search)
     mesh = new Mesh({room: link.room, state: me, turn: turnServer(), relayOnly: settings.relayOnly, only: debug.get('net')})

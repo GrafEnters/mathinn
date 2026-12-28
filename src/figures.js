@@ -1,9 +1,9 @@
-import {DROPS, MAX_CUTS, freeName, sceneOf, textOf, usedNames, withHeirs} from './build.js'
+import {DROPS, MAX_CUTS, angleOn, freeName, isAngle, sceneOf, textOf, touchOf, within, usedNames, withHeirs} from './build.js'
 import {History} from './history.js'
 import {paintSolid} from './paint.js'
 import {FIGURES, FLAT, defaults, paramsOf, pullVertex} from './shapes.js'
-import {HUES, cameraOf, drawSolid, lineNear, pick, pointNear, spotAt, targetAt} from './solid.js'
-import {dot, len, cross, sub} from './vec.js'
+import {HUES, cameraOf, circleNear, copyAt, drawSolid, lineNear, pick, pointNear, spotAt, targetAt} from './solid.js'
+import {add, along, cross, dot, far, len, lerp, sub} from './vec.js'
 
 // Независимые части: пока один строит, другой крутит фигуру или меняет прозрачность, и правки не спорят.
 const SPACES = {
@@ -41,10 +41,15 @@ const TOOLS = {
   cut: ['S', 'Сечение', '<path d="M3 15 9 7h12l-6 8zM12 3v8M12 15v6"/>'],
   seg: ['L', 'Отрезок', '<path d="M6 18 18 6"/><circle cx="5" cy="19" r="2" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="currentColor"/>'],
   line: ['I', 'Прямая', '<path d="M2 22 22 2"/><circle cx="8.5" cy="15.5" r="2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="2" fill="currentColor"/>'],
+  circ: ['O', 'Окружность', '<circle cx="12" cy="12" r="9"/><path d="m12 12 6.4-6.4"/><circle cx="12" cy="12" r="2" fill="currentColor"/>'],
   alt: ['H', 'Высота', DROP_ICON.alt],
   bis: ['B', 'Биссектриса', DROP_ICON.bis],
-  med: ['N', 'Медиана', DROP_ICON.med]
+  med: ['N', 'Медиана', DROP_ICON.med],
+  tan: ['T', 'Касательная', '<circle cx="10" cy="15" r="6.5"/><path d="M2 8.5h20"/><circle cx="10" cy="8.5" r="2.2" fill="currentColor"/>'],
+  copy: ['C', 'Копия фигуры', '<path d="M3 15 8 4l6 11z"/><path d="m10 20 5-11 6 11z" fill="currentColor"/>']
 }
+const FLAT_ONLY = ['circ', 'tan', 'copy']
+const MAX_CORNERS = 24
 const WHOSE = {alt: 'высоту', bis: 'биссектрису', med: 'медиану'}
 
 const newId = () => crypto.randomUUID().slice(0, 13)
@@ -70,6 +75,13 @@ export class Figures {
   #touches = new Map()
   #lastCursor = 0
   #touch = false
+  #items = null
+  #state = null
+  #scene = null
+  #stale = true // список и ползунки отстали от данных, обновятся вместе с кадром
+  #listed = 0
+  #later = null
+  #layer = {canvas: document.createElement('canvas')}
 
   constructor(root, store, {on, send, toBoard, toast, help}) {
     Object.assign(this, {root, store, on, send, toBoard, toast, help, space: SPACES[on]})
@@ -97,24 +109,44 @@ export class Figures {
       this.set({zoom: clampZoom(this.state.zoom * Math.exp(-Math.sign(e.deltaY) * 0.08))})
     }, {passive: false})
     const mine = o => o.del || o.on === on || Object.hasOwn(this.space.parts, o.id)
-    store.addEventListener('change', ({detail}) => detail.items.some(mine) && this.#refresh(), {signal: this.off.signal})
+    store.addEventListener('change', ({detail}) => {
+      if (!detail.items.some(mine)) return
+      this.#items = this.#state = this.#scene = null
+      this.#stale = true
+      this.redraw()
+    }, {signal: this.off.signal})
     this.setTool(this.flat ? 'select' : 'cut')
     this.#refresh()
+    this.redraw()
   }
 
   destroy() {
     this.off.abort()
     this.resizer.disconnect()
+    clearTimeout(this.#later)
     cancelAnimationFrame(this.#frame)
     this.root.replaceChildren()
   }
 
   get items() {
-    return this.store.all().filter(o => o.t === 'geo' && o.on === this.on)
+    return this.#items ??= this.store.all().filter(o => o.t === 'geo' && o.on === this.on)
   }
 
   get state() {
-    return Object.assign({}, ...Object.entries(this.space.parts).map(([id, [, start]]) => this.store.get(id) ?? start), {items: this.items})
+    return this.#state ??= Object.assign({}, ...Object.entries(this.space.parts).map(([id, [, start]]) => this.store.get(id) ?? start), {items: this.items})
+  }
+
+  get scene() {
+    if (!this.#scene) {
+      this.#scene = sceneOf(this.state)
+      this.#picked = this.#picked.filter(({ref}) => this.#scene.pts.has(ref))
+    }
+    return this.#scene
+  }
+
+  /** Биссектриса в объёме: угол задают три точки, вершина вторая */
+  get #byAngle() {
+    return this.tool === 'bis' && !this.flat
   }
 
   #part(id, patch) {
@@ -134,6 +166,8 @@ export class Figures {
   /** Другая фигура или другое число сторон: рёбра новые, старые построения к ним не подходят. */
   #shape(patch, fresh, key) {
     if (fresh) this.#forgetPicks()
+    // Новую фигуру видно целиком, даже если прошлый чертёж отдаляли и сдвигали.
+    if (fresh && this.flat) this.set({x: 0, y: 0, zoom: 1})
     this.history.commit([this.#part(this.on, patch)], fresh ? this.items.map(o => o.id) : [], key)
     this.#sync()
   }
@@ -167,12 +201,13 @@ export class Figures {
     const bar = el('div', {className: 'tools', role: 'toolbar', ariaLabel: 'Построения'})
     this.buttons = {}
     for (const [name, [key, title, icon]] of Object.entries(TOOLS)) {
+      if (FLAT_ONLY.includes(name) && !this.flat) continue
       const text = name === 'cut' && this.flat ? 'Секущая' : title
       const button = el('button', {title: `${text} (${key})`, ariaLabel: text, innerHTML: svg(icon), onclick: () => this.setTool(name)})
       button.dataset.tool = name
       this.buttons[name] = button
       bar.append(button)
-      if (name === 'cut' || name === 'line') bar.append(el('hr'))
+      if (name === 'cut' || name === (this.flat ? 'circ' : 'line')) bar.append(el('hr'))
     }
     const button = (title, icon, onclick, className) => el('button', {title, ariaLabel: title.replace(/ \(.*/, ''), innerHTML: svg(icon), onclick, className})
     this.undoButton = button('Отменить (Ctrl+Z)', '<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', () => this.undo(), 'undo')
@@ -218,11 +253,10 @@ export class Figures {
   }
 
   #refresh() {
-    const {state} = this
-    this.scene = sceneOf(state)
-    const {scene} = this
+    this.#stale = false
+    this.#listed = performance.now()
+    const {state, scene} = this
     if (this.#sel && !this.#exists(this.#sel)) this.#sel = null
-    this.#picked = this.#picked.filter(({ref}) => scene.pts.has(ref))
     for (const button of this.kinds) button.ariaPressed = String(button.dataset.figure === state.type)
     if (this.shown !== state.type) {
       this.shown = state.type
@@ -249,7 +283,6 @@ export class Figures {
     this.wipe.hidden = this.builtHead.hidden = !state.items.length
     this.#list()
     this.#sync()
-    this.redraw()
   }
 
   // Строки остаются на месте, пока точку тянут: меняется только текст.
@@ -259,8 +292,9 @@ export class Figures {
     const order = [...this.scene.items.filter(o => o.k !== 'pt'), ...this.scene.items.filter(o => o.k === 'pt')]
     this.rows = order.map(o => {
       const row = old.get(o.id) ?? this.#row(o)
-      row.text.textContent = textOf(this.scene, o)
-      row.classList.toggle('lost', !(this.scene.pts.has(o.id) || this.scene.lines.has(o.id) || this.scene.cuts.some(c => c.id === o.id)))
+      const text = textOf(this.scene, o)
+      if (row.shown !== text) row.text.textContent = row.shown = text
+      row.classList.toggle('lost', !(this.scene.pts.has(o.id) || this.scene.lines.has(o.id) || this.scene.circles.has(o.id) || [...this.scene.cuts, ...this.scene.copies].some(c => c.id === o.id)))
       row.classList.toggle('chosen', this.#sel === o.id)
       if (row.scissors) row.scissors.ariaPressed = String(Boolean(o.cut))
       return row
@@ -310,11 +344,23 @@ export class Figures {
   }
 
   #copy() {
-    const {list} = drawSolid(this.state)
+    let {list, copies, circles} = drawSolid(this.state)
     const short = v => Math.round(v * 1000) / 1000
-    const w = 520 * Math.min(1.5, Math.max(0.6, this.state.zoom))
+    let w = 520 * Math.min(1.5, Math.max(0.6, this.state.zoom))
+    let h = w * (this.flat ? 0.95 : 0.9)
+    let wide = {}
+    if (copies.length || [...circles.values()].some(c => c.item)) {
+      // С копиями и окружностями чертёж шире обычного: рамка растёт, а толщина линий и подписи остаются.
+      const all = list.flatMap(o => o.d?.flat() ?? [o.x, o.y])
+      const [x1, x2, y1, y2] = [0, 1].flatMap(i => { const v = all.filter((_, j) => j % 2 === i); return [v.reduce((a, b) => Math.min(a, b)) - 0.3, v.reduce((a, b) => Math.max(a, b)) + 0.3] })
+      const [cx, cy, u] = [(x1 + x2) / 2, (y1 + y2) / 2, Math.max(4, x2 - x1)]
+      list = list.map(o => (o.d ? {...o, d: o.d.map(p => p.map((v, i) => v - (i % 2 ? cy : cx)))} : {...o, x: o.x - cx, y: o.y - cy}))
+      h = w / 4 * (y2 - y1)
+      w *= u / 4
+      wide = {u}
+    }
     this.toBoard({
-      t: 'pic', w, h: w * (this.flat ? 0.95 : 0.9),
+      t: 'pic', w, h, ...wide,
       d: list.map(o => (o.d ? {...o, d: o.d.map(p => p.map(short))} : {...o, x: short(o.x), y: short(o.y)}))
     })
   }
@@ -398,12 +444,14 @@ export class Figures {
     if (tool === 'select') {
       const reach = this.#touch ? 24 : 15
       const point = pointNear(state, scene, x, y, scale, reach, ref => !scene.pts.get(ref).item)
-      this.#sel = point ?? lineNear(state, scene, x, y, scale, {reach})?.ref ?? this.#cutNear(x, y) ?? null
+      this.#sel = point ?? lineNear(state, scene, x, y, scale, {reach})?.ref ?? this.#cutNear(x, y) ?? circleNear(scene, x, y, scale, reach) ?? copyAt(scene, x, y)
       this.#list()
       return this.redraw()
     }
-    if (this.items.length > 150) return this.toast('Построений уже очень много. Убери лишние.')
-    if (DROPS.includes(tool) && this.#picked.length) return this.#drop(x, y)
+    if (this.#full()) return
+    if (tool === 'circ') return this.#tell('Нажми на центр и, не отпуская, тяни в сторону.')
+    if (tool === 'tan') return this.#tangent(x, y)
+    if (DROPS.includes(tool) && !this.#byAngle && this.#picked.length) return this.#drop(x, y)
     const spot = spotAt(state, scene, x, y, scale, this.#touch ? 22 : 15)
     if (!spot) return this.#tell('Мимо фигуры. Щёлкни по вершине, ребру или грани.')
     if (tool === 'pt') {
@@ -412,22 +460,156 @@ export class Figures {
       return this.#sync()
     }
     if (tool === 'cut' && scene.items.filter(o => o.k === 'cut').length >= MAX_CUTS) return this.#tell(`Больше ${MAX_CUTS} сечений сразу не разобрать. Убери лишнее.`)
+    if (tool === 'copy') return this.#corner(spot)
     if (this.#picked.some(({ref}) => ref === spot.ref)) return
-    const need = tool === 'cut' ? this.space.need : DROPS.includes(tool) ? 1 : 2
+    if (this.#byAngle && this.#picked.length === 2) {
+      const [a, p] = this.#picked.map(({ref}) => scene.pts.get(ref).p)
+      if (!isAngle(a, p, this.#place(spot))) return this.#tell('Эти три точки на одной прямой, угла нет. Выбери третью в стороне.')
+    }
+    const need = tool === 'cut' ? this.space.need : this.#byAngle ? 3 : DROPS.includes(tool) ? 1 : 2
     if (tool === 'cut' && need === 3 && this.#picked.length === 2) {
       const [a, b] = this.#picked.map(({ref}) => scene.pts.get(ref).p)
       const c = this.#place(spot)
       if (len(cross(sub(b, a), sub(c, a))) < 1e-4) return this.#tell('Три точки на одной прямой плоскость не задают. Выбери третью в стороне.')
     }
     this.#picked = [...this.#picked, this.#take(spot)]
-    if (this.#picked.length < need || DROPS.includes(tool)) { this.#sync(); return this.redraw() }
+    if (this.#picked.length < need || (DROPS.includes(tool) && !this.#byAngle)) { this.#sync(); return this.redraw() }
     const refs = this.#picked.map(({ref}) => ref)
     this.#picked = []
     const hues = new Set(this.items.filter(o => o.k === 'cut').map(o => o.h))
     this.history.commit([this.#geo(tool === 'cut'
       ? {k: 'cut', p: refs, h: HUES.findIndex((_, i) => !hues.has(i)), cut: 0}
+      : tool === 'bis' ? {k: 'bis', p: refs, n: this.#name('bis')}
       : {k: tool, a: refs[0], b: refs[1]})])
     this.#sync()
+  }
+
+  #full() {
+    if (this.items.length < 300) return false
+    this.toast('Построений уже очень много. Убери лишние.')
+    return true
+  }
+
+  /** Радиус под мышкой: до готовой точки, до касания с линией или другой окружностью, иначе свободный. Годится построенное раньше. */
+  #radius(circle, c, x, y) {
+    const {scene, state, items} = this
+    const place = items.findIndex(o => o.id === circle.id)
+    const older = ref => {
+      const i = items.findIndex(o => o.id === ref)
+      return i < 0 || place < 0 || i < place
+    }
+    const b = pointNear(state, scene, x, y, this.scale, 13, ref => ref === circle.a || !older(ref) || far(scene.pts.get(ref).p, c) < 0.02)
+    const {b: _, to: __, ...rest} = circle
+    const r = Math.hypot(x - c[0], -y - c[1])
+    if (b) return {...rest, r, b}
+    const {mesh, lines, circles} = scene
+    const touch = []
+    const put = (size, ref) => size > 0.02 && Math.abs(size - r) * this.scale < 8 && touch.push({r: size, ...(ref ? {to: ref} : {})})
+    for (const [ref, line] of [...(mesh.round ? [] : mesh.edges.map((e, i) => [`e${i}`, {a: mesh.v[e.a], b: mesh.v[e.b]}])), ...lines]) {
+      const {a, b} = line
+      const t = along(a, b, c)
+      if (older(ref) && within(line, t)) put(far(c, lerp(a, b, t)), ref)
+    }
+    for (const [ref, other] of circles) if (ref !== circle.id) for (const size of [far(c, other.c) + other.r, Math.abs(far(c, other.c) - other.r)]) put(size)
+    return {...rest, r, ...touch.sort((p, q) => Math.abs(p.r - r) - Math.abs(q.r - r))[0]}
+  }
+
+  #grow(a, x, y) {
+    if (!a.circle) {
+      const point = a.spot.ref ? null : this.#geo({k: 'pt', q: a.spot.q, n: this.#name('pt')})
+      a.centre = this.#place(a.spot)
+      a.circle = this.#geo({k: 'circ', a: point?.id ?? a.spot.ref})
+      if (point) { a.circle.z = point.z + 1; a.extra = [point] }
+    }
+    a.circle = this.#radius(a.circle, a.centre, x, y)
+    this.history.commit([...(a.extra ?? []), a.circle], [], `circ-${a.circle.id}`)
+    a.extra = null
+    this.#sync()
+  }
+
+  /** Касательные из точки p: по две на каждую окружность, снаружи которой она лежит */
+  #tangentsFrom(p) {
+    return [...this.scene.circles].flatMap(([to, circle]) => [0, 1].map(w => ({to, w, ...touchOf(circle, p, w)})).filter(t => t.touch))
+  }
+
+  /** Касательная, которую строит щелчок в (x, y): в точке окружности сразу, иначе вторым щелчком с нужной стороны. */
+  #tangentAt(x, y) {
+    const {scene, state, scale} = this
+    const from = this.#picked[0]?.ref
+    if (from) {
+      const all = this.#tangentsFrom(scene.pts.get(from).p).map(t => ({...t, miss: Math.hypot(t.touch[0] - x, t.touch[1] + y)}))
+      const best = all.sort((a, b) => a.miss - b.miss)[0]
+      return best && {to: best.to, w: best.w, a: from, ...(best.on ? {} : {n: this.#name('mark')})}
+    }
+    const spot = spotAt(state, scene, x, y, scale, this.#touch ? 22 : 15)
+    if (!spot) return null
+    const on = this.#tangentsFrom(this.#place(spot)).find(t => t.on)
+    return {spot, ...(on ? {to: on.to, w: 0} : {})}
+  }
+
+  #tangent(x, y) {
+    const {scene} = this
+    if (!scene.circles.size) return this.#tell('Касаться нечего: сначала нарисуй окружность (клавиша O).')
+    const {spot, ...plan} = this.#tangentAt(x, y) ?? {}
+    if (spot && !plan.to && !this.#tangentsFrom(this.#place(spot)).length) return this.#tell('Эта точка внутри окружности, касательную из неё не провести.')
+    if (spot) {
+      const taken = this.#take(spot)
+      if (!plan.to) {
+        this.#picked = [taken]
+        this.#sync()
+        return this.redraw()
+      }
+      plan.a = taken.ref
+    }
+    if (!plan.a) return this.#tell('Мимо. Щёлкни по окружности или по точке рядом с ней.')
+    if (this.items.some(o => o.k === 'tan' && o.a === plan.a && o.to === plan.to && o.w === plan.w)) return this.#tell('Эта касательная уже проведена.')
+    this.#picked = []
+    this.history.commit([this.#geo({k: 'tan', ...plan})])
+    this.#sync()
+  }
+
+  /** Очередной угол копии. Щелчок по первой точке замыкает фигуру. */
+  #corner(spot) {
+    const {pts} = this.scene
+    const refs = this.#picked.map(({ref}) => ref)
+    if (!refs.length || !refs.includes(spot.ref)) {
+      if (refs.length === MAX_CORNERS) return this.#tell(`Хватит точек. Замкни фигуру: щёлкни ${pts.get(refs[0]).name}.`)
+      this.#picked = [...this.#picked, this.#take(spot)]
+      this.#sync()
+      return this.redraw()
+    }
+    if (refs.length > 1 && spot.ref !== refs[0]) return this.#tell(`Эта точка уже взята. Чтобы замкнуть фигуру, щёлкни ${pts.get(refs[0]).name}.`)
+    if (refs.length < 3) return this.#tell('Для фигуры нужны хотя бы три точки.')
+    const from = refs.map(ref => pts.get(ref).p)
+    if (!from.some((p, i) => i && from.some(q => len(cross(sub(p, from[0]), sub(q, from[0]))) > 1e-3))) return this.#tell('Все точки на одной прямой, фигуры не вышло. Добавь точку в стороне.')
+    this.#picked = []
+    this.history.commit([this.#geo({k: 'copy', p: refs, ...this.#beside(from)})])
+    this.#sync()
+  }
+
+  /** Свободное место рядом с чертежом: справа или снизу, где всё останется крупнее. Не влезло — отдаляем. */
+  #beside(poly) {
+    const {scene, state, w, h} = this
+    const boxOf = p => [0, 1].flatMap(i => [Math.min(...p.map(q => q[i])), Math.max(...p.map(q => q[i]))])
+    const old = [...scene.mesh.v, ...[...scene.pts.values()].map(q => q.p), ...scene.copies.flatMap(c => c.poly),
+      ...[...scene.circles.values()].flatMap(({c, r}) => [add(c, [r, r, 0]), add(c, [-r, -r, 0])])]
+    const [, right, bottom] = boxOf(old)
+    const [left, , , top] = boxOf(poly)
+    // Поля: на узком экране панель инструментов сверху, на широком слева.
+    const [pl, pr, pt, pb] = w < 600 ? [35, 35, 85, 70] : [100, 45, 45, 75]
+    const unit = Math.min(w, h) / 3.7
+    const views = [[right + 0.6 - left, 0, 0], [0, bottom - 0.6 - top, 0]].map(d => {
+      const box = boxOf([...old, ...poly.map(p => add(p, d))])
+      return {d, box, zoom: Math.min((w - pl - pr) / (box[1] - box[0]), (h - pt - pb) / (box[3] - box[2])) / unit}
+    })
+    const {d: [x, y], box, zoom} = views[views[1].zoom > views[0].zoom * 1.1 ? 1 : 0]
+    const [mx, my] = this.middle
+    const shown = mx + box[0] * this.scale > pl && mx + box[1] * this.scale < w - pr && my - box[3] * this.scale > pt && my - box[2] * this.scale < h - pb
+    if (!shown) {
+      const next = clampZoom(Math.min(state.zoom, zoom))
+      this.set({zoom: next, x: (pl - pr) / 2 / unit / next - (box[0] + box[1]) / 2, y: (pt - pb) / 2 / unit / next + (box[2] + box[3]) / 2})
+    }
+    return {x, y}
   }
 
   #drop(x, y) {
@@ -492,7 +674,14 @@ export class Figures {
   #preview() {
     const h = this.#hover
     const {tool, scene, state} = this
+    if (tool === 'copy' || this.#byAngle) return this.#trace()
     if (!h || tool === 'select') return {}
+    if (tool === 'tan') {
+      const {spot, ...plan} = this.#tangentAt(h.x, h.y) ?? {}
+      const point = spot && !spot.ref && this.#geo({id: 'ghost-pt', k: 'pt', q: spot.q, n: this.#name('pt')})
+      const a = plan.a ?? spot?.ref ?? 'ghost-pt'
+      return {glow: spot?.ref ? [spot.ref] : [], ghosts: [...(point ? [point] : []), ...(plan.to ? [this.#geo({id: 'ghost', k: 'tan', ...plan, a})] : [])]}
+    }
     if (DROPS.includes(tool) && this.#picked.length) {
       const from = this.#picked[0].ref
       const to = targetAt(state, scene, h.x, h.y, this.scale, from, tool, this.drawn?.cuts)
@@ -507,21 +696,56 @@ export class Figures {
     return {glow: spot.ref ? [spot.ref] : [], ghosts}
   }
 
+  /** Обход по точкам: пройденный путь виден и без мышки, на телефоне. */
+  #trace() {
+    const h = this.#hover
+    const {scene, state} = this
+    const refs = this.#picked.map(({ref}) => ref)
+    const spot = h && spotAt(state, scene, h.x, h.y, this.scale)
+    const ghosts = []
+    if (spot && !spot.ref) ghosts.push({id: 'ghost-pt', t: 'geo', k: 'pt', q: spot.q, n: this.#name('pt')})
+    const path = spot ? [...refs, spot.ref ?? 'ghost-pt'] : refs
+    path.forEach((ref, i) => i && ghosts.push({id: `ghost-${i}`, t: 'geo', k: 'seg', a: path[i - 1], b: ref}))
+    if (this.#byAngle && path.length === 3) ghosts.push({id: 'ghost', t: 'geo', k: 'bis', p: path, n: this.#name('bis')})
+    return {glow: spot?.ref ? [spot.ref] : [], ghosts}
+  }
+
   #draw() {
     this.#frame = 0
-    if (!this.w || this.root.hidden) return
+    if (this.root.hidden) return
+    if (this.#stale) {
+      // Рисунок идёт на каждый кадр, а подписям в списке хватает 15 раз в секунду.
+      const wait = this.#listed + 60 - performance.now()
+      if (wait <= 0) this.#refresh()
+      else this.#later ??= setTimeout(() => { this.#later = null; this.redraw() }, wait)
+    }
+    if (!this.w) return
     const {ctx, w, h, dpr, state, scale} = this
     const [mx, my] = this.middle
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, w, h)
     const {glow = [], ghosts = []} = this.#preview()
     const drawn = this.drawn = drawSolid(state, {ghosts, glow: [...glow, ...this.#picked.map(({ref}) => ref), this.#sel, this.#lit].filter(Boolean)})
-    paintSolid(ctx, drawn.list, mx, my, scale)
+    // Тело фигуры лежит готовой картинкой: пока оно не изменилось, перерисовываются только построения.
+    const {canvas} = this.#layer
+    const pose = [mx, my, scale, w, h, dpr].join()
+    if (this.#layer.base !== drawn.base || this.#layer.pose !== pose) {
+      canvas.width = this.canvas.width
+      canvas.height = this.canvas.height
+      const under = canvas.getContext('2d')
+      under.setTransform(dpr, 0, 0, dpr, 0, 0)
+      paintSolid(under, drawn.base, mx, my, scale)
+      Object.assign(this.#layer, {base: drawn.base, pose})
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    if (canvas.width && canvas.height) ctx.drawImage(canvas, 0, 0)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    paintSolid(ctx, drawn.list.slice(drawn.base.length), mx, my, scale)
     for (const {x, y, color, at} of this.#pointers.values()) {
       if (performance.now() - at < 6000) paintSolid(ctx, [{k: 'o', x, y, r: 9, c: color}], mx, my, scale)
     }
-    for (const row of this.rows) if (row.info) row.info.textContent = drawn.cuts.find(c => c.id === row.dataset.id)?.info?.[this.flat ? 'name' : 'text'] ?? ''
-    this.hint.textContent = this.#note || (drawn.flat.length ? 'Три точки сечения на одной прямой: через них проходит много плоскостей. Сдвинь одну.' : this.#advice())
+    const say = (node, text) => { if (node.textContent !== text) node.textContent = text }
+    for (const row of this.rows) if (row.info) say(row.info, drawn.cuts.find(c => c.id === row.dataset.id)?.info?.[this.flat ? 'name' : 'text'] ?? '')
+    say(this.hint, this.#note || (drawn.flat.length ? 'Три точки сечения на одной прямой: через них проходит много плоскостей. Сдвинь одну.' : this.#advice()))
   }
 
   #advice() {
@@ -538,6 +762,10 @@ export class Figures {
       // Подсказка про поворот нужна только новичку, пока на фигуре пусто.
       return n ? `Сечение: ещё ${n === 1 ? '2 точки' : '1 точка'}.` : `${this.scene.cuts.length ? 'Ещё одно сечение' : 'Сечение'}: щёлкни 3 точки на рёбрах или гранях.${empty ? ' Потяни фон, чтобы повернуть.' : ''}`
     }
+    if (tool === 'circ') return 'Окружность: нажми на центр и тяни.'
+    if (tool === 'tan') return n ? 'Щёлкни с той стороны, где она коснётся окружности.' : 'Касательная: щёлкни точку на окружности или снаружи.'
+    if (tool === 'copy') return !n ? 'Копия: обойди фигуру или её часть по точкам.' : n < 3 ? 'Следующая точка.' : `Щёлкни ${this.scene.pts.get(this.#picked[0].ref).name} ещё раз, чтобы замкнуть, или веди дальше.`
+    if (this.#byAngle) return ['Биссектриса угла: щёлкни точку на одной его стороне.', 'Теперь вершину угла.', 'Теперь точку на другой стороне.'][n]
     if (DROPS.includes(tool)) {
       if (!n) return `Откуда провести ${WHOSE[tool]}? Выбери точку.`
       return tool === 'bis' ? 'Теперь сторона, до которой её вести.' : flat ? 'Теперь сторона или отрезок.' : 'Теперь ребро, отрезок или грань.'
@@ -587,9 +815,19 @@ export class Figures {
       return
     }
     const [x, y] = this.#at(e)
+    if (this.tool === 'circ' && e.button === 0) {
+      const spot = spotAt(this.state, this.scene, x, y, this.scale, this.#touch ? 22 : 15)
+      if (spot && !this.#full()) {
+        this.#note = ''
+        this.#action = {type: 'circ', spot, sx: e.clientX, sy: e.clientY, far: false}
+        return
+      }
+    }
     const ref = e.button === 0 && this.#grip(x, y, this.#touch ? 24 : 15)
+    const ring = e.button === 0 && !ref && this.tool === 'select' && this.scene.circles.get(circleNear(this.scene, x, y, this.scale, this.#touch ? 20 : 10))
+    const copy = e.button === 0 && !ref && !ring && this.scene.copies.find(c => c.id === copyAt(this.scene, x, y))?.item
     const {yaw, pitch, x: px, y: py} = this.state
-    this.#action = {type: ref ? 'point' : 'turn', ref, sx: e.clientX, sy: e.clientY, yaw, pitch, px, py, far: false}
+    this.#action = {type: ref ? 'point' : ring ? 'ring' : copy ? 'copy' : 'turn', ref, copy, circle: ring?.item, centre: ring?.c, x, y, sx: e.clientX, sy: e.clientY, yaw, pitch, px, py, far: false}
   }
 
   #spread() {
@@ -600,14 +838,14 @@ export class Figures {
   #move(e) {
     const [x, y] = this.#at(e)
     const now = performance.now()
-    if (now - this.#lastCursor > 40) {
+    if (now - this.#lastCursor > 15) {
       this.#lastCursor = now
-      this.send({c: [x, y].map(v => Math.round(v * 1000) / 1000), on: this.on})
+      this.send({c: [x, y].map(v => Math.round(v * 1000) / 1000), on: this.on}, undefined, true)
     }
     if (this.#touches.has(e.pointerId)) this.#touches.set(e.pointerId, e)
     const a = this.#action
     if (!a) {
-      this.canvas.style.cursor = this.#grip(x, y, 15) ? 'grab' : this.tool === 'select' ? 'default' : ''
+      this.canvas.style.cursor = this.#grip(x, y, 15) || (this.tool === 'select' && circleNear(this.scene, x, y, this.scale, 10)) || copyAt(this.scene, x, y) ? 'grab' : this.tool === 'select' ? 'default' : ''
       this.#hover = e.pointerType === 'mouse' ? {x, y} : null
       this.redraw()
       return
@@ -618,6 +856,16 @@ export class Figures {
     a.far ||= Math.hypot(dx, dy) > (this.#touch ? 9 : 4)
     if (!a.far) return
     if (a.type === 'point') return this.#pull(a.ref, x, y)
+    if (a.type === 'circ') return this.#grow(a, x, y)
+    if (a.type === 'ring') {
+      if (this.#exists(a.circle.id)) this.history.commit([this.#radius(a.circle, a.centre, x, y)], [], `circ-${a.circle.id}`)
+      return this.#sync()
+    }
+    if (a.type === 'copy') {
+      // Копию можно только переставить, форма у неё всегда как у оригинала.
+      if (this.#exists(a.copy.id)) this.history.commit([{...a.copy, x: a.copy.x + x - a.x, y: a.copy.y - y + a.y}], [], `pull-${a.copy.id}`)
+      return this.#sync()
+    }
     if (this.flat) this.set({x: a.px + dx / this.scale, y: a.py + dy / this.scale})
     else this.set({yaw: a.yaw - dx * 0.008, pitch: Math.max(-1.5708, Math.min(1.5708, a.pitch + dy * 0.008))})
   }
@@ -631,13 +879,14 @@ export class Figures {
       return
     }
     let q
-    if (item.q.s) {
+    if (item.q.o) q = {o: item.q.o, t: angleOn(scene.circles.get(item.q.o), [x, -y])}
+    else if (item.q.s) {
       // Точка на отрезке ездит только по нему.
       const line = scene.lines.get(item.q.s)
       const {xy} = cameraOf(scene.mesh, state)
       const [[ax, ay], [bx, by]] = [xy(line.a), xy(line.b)]
       const t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)
-      q = {s: item.q.s, t: line.inf ? Math.min(9, Math.max(-9, t)) : Math.min(1, Math.max(0, t))}
+      q = {s: item.q.s, t: Math.min(line.inf || line.ray ? 9 : 1, Math.max(line.inf ? -9 : 0, t))}
     } else q = pick(state, x, y, this.scale)
     if (q) this.history.commit([{...item, q}], [], `pull-${ref}`)
     this.#sync()
@@ -682,7 +931,7 @@ export class Figures {
       if (this.#picked.length || this.#note) { this.#forgetPicks(); this.#sync(); this.redraw() } else this.#choose(null)
       return true
     }
-    const tool = Object.entries(TOOLS).find(([, [key]]) => e.code === `Key${key}`)?.[0]
+    const tool = Object.entries(TOOLS).find(([name, [key]]) => this.buttons[name] && e.code === `Key${key}`)?.[0]
     if (tool) this.setTool(tool)
     return Boolean(tool)
   }
