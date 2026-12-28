@@ -70,7 +70,7 @@ function sphere(r) {
     faces.push({i: [0, at(1, c + 1), at(1, c)], soft: true}, {i: [1, at(rows - 1, c), at(rows - 1, c + 1)], soft: true})
     for (let i = 1; i < rows - 1; i++) faces.push({i: [at(i, c), at(i, c + 1), at(i + 1, c + 1), at(i + 1, c)], soft: true})
   }
-  return {v, faces, names: v.map(() => ''), r}
+  return {v, faces, names: v.map(() => ''), r, center: [0, 0, 0]}
 }
 
 const shift = (mesh, z) => ({...mesh, v: mesh.v.map(p => [p[0], p[1], p[2] - z])})

@@ -237,6 +237,16 @@ try {
   await a.keyboard.press('Escape')
   check('всё одинаково', await same(a, b))
 
+  await a.click('#solid [data-figure=sphere]')
+  await a.keyboard.press('l')
+  const [sx, sy] = await spot(a, 'solid', 'O')
+  await a.mouse.click(sx, sy)
+  await a.mouse.click(sx + 90, sy - 60)
+  check('радиус шара из центра', await has(b, 'solid', 'Отрезок OK'))
+  await a.mouse.move(5, 5)
+  await a.waitForTimeout(150)
+  await a.screenshot({path: `${OUT}/sphere.png`})
+
   // Урок, сохранённый до построений: три точки лежали в самой фигуре.
   await a.evaluate(() => {
     const {store, solid} = mathinn.lesson

@@ -1,3 +1,4 @@
+import {pointNear} from '../src/solid.js'
 import {contacts} from '../src/build.js'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
@@ -186,6 +187,15 @@ test('биссектриса — луч: за сторону идёт, наза�
   ])
   assert.ok(near(s.pts.get('i-').p, s.pts.get('p-').p))
   assert.equal(s.pts.has('j-'), false)
+})
+
+test('центр шара виден и годится для построений', () => {
+  const items = [{id: 'p-', k: 'pt', n: 'K', q: {f: 300, k: 1, u: 0.3, v: 0.3}}, {id: 'a-', k: 'seg', a: 'c', b: 'p-'}]
+  const s = {...state('sphere'), axis: false, items}
+  const drawn = drawSolid(s)
+  assert.ok(drawn.list.some(o => o.k === 't' && o.v === 'O'))
+  assert.equal(pointNear(s, drawn, 0, 0, 200), 'c')
+  assert.equal(textOf(drawn, items[1]), 'Отрезок OK')
 })
 
 test('копия повторяет исходные точки', () => {

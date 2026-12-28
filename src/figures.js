@@ -279,7 +279,7 @@ export class Figures {
     }
     this.edges.input.checked = state.faces === 0
     this.axis.input.checked = state.axis
-    this.axis.row.hidden = !scene.mesh.center
+    this.axis.row.hidden = !scene.mesh.center || Boolean(scene.mesh.r)
     this.wipe.hidden = this.builtHead.hidden = !state.items.length
     this.#list()
     this.#sync()

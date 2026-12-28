@@ -388,10 +388,10 @@ function drawBuilt(state, scene, {cuts, gone, keep, shade}, glow, ghosts) {
     list.push({k: 't', x, y, dx, dy, v, c})
   }
   const dotAt = (p, r, c, a) => { const [x, y] = xy(p); list.push({k: 'o', x, y, r, c, ...(a ? {a} : {})}) }
-  const centre = mesh.center && state.axis && !gone(mesh.center)
+  const centre = mesh.center && (state.axis || mesh.r) && !gone(mesh.center)
   mesh.names.forEach((name, i) => name && !gone(mesh.v[i]) && label(mesh.v[i], name, INK))
   if (centre) {
-    if (mesh.flat) dotAt(mesh.center, 4, INK)
+    if (mesh.flat || mesh.r) dotAt(mesh.center, 4, INK)
     label(mesh.center, 'O', INK)
   }
   const own = [...pts].filter(([ref, q]) => q.item && !gone(q.p))
@@ -499,7 +499,7 @@ export function pointNear(state, scene, x, y, scale, reach = 15, skip = () => fa
   const {xy, toward} = cameraOf(scene.mesh, state)
   let best = null
   for (const [ref, {p, item}] of scene.pts) {
-    if ((ref === 'c' && !state.axis) || skip(ref)) continue
+    if ((ref === 'c' && !state.axis && !scene.mesh.r) || skip(ref)) continue
     const [px, py] = xy(p)
     const miss = Math.hypot(px - x, py - y) * scale
     // Рядом стоящие: сначала своя точка, потом та, что ближе к глазу.
