@@ -2,7 +2,7 @@ import {pointNear} from '../src/solid.js'
 import {contacts} from '../src/build.js'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {MAX_CUTS, pointAt, sceneOf, textOf, withHeirs} from '../src/build.js'
+import {MAX_CUTS, freeName, nameFrom, pointAt, sceneOf, textOf, usedNames, withHeirs} from '../src/build.js'
 import {History} from '../src/history.js'
 import {FIGURES, FLAT, defaults, makeMesh, pullVertex} from '../src/shapes.js'
 import {camera, drawSolid, pick, spotAt, targetAt} from '../src/solid.js'
@@ -387,4 +387,42 @@ test('чужие построения с мусором очищаются', () 
   assert.deepEqual([o.p.length, o.p[0], o.h, o.cut, o.on], [3, '-', MAX_CUTS - 1, 1, 'solid'])
   const junk = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut', 'copy', 'circ', 'tan'].map((k, i) => cleanObject({id: `j${i}-`, t: 'geo', k, a: `j${i}-`, to: 'e999', b: 'v999', p: ['f1'], q: {i: ['j0-', 'j0-']}, n: '<b>'}))
   assert.ok(drawSolid({...state('cube'), items: junk}).list.length)
+})
+
+test('биссектриса угла на плоскости: делит угол и доходит до стороны', () => {
+  const half = (s, id) => { const {rays, p, foot} = s.drops.get(id); const d = foot.map((x, i) => x - p[i]); const [u, w] = rays.map(q => q.reduce((t, x, i) => t + x * d[i], 0)); return Math.abs(u - w) < 1e-9 }
+  const onSide = (mesh, p) => mesh.edges.some(e => { const [a, b] = [mesh.v[e.a], mesh.v[e.b]]; return Math.abs(Math.hypot(a[0] - p[0], a[1] - p[1]) + Math.hypot(b[0] - p[0], b[1] - p[1]) - Math.hypot(a[0] - b[0], a[1] - b[1])) < 1e-6 })
+  for (const type of Object.keys(FLAT).filter(t => t !== 'circle')) {
+    const {v} = makeMesh(type, defaults(type))
+    v.forEach((_, i) => {
+      const s = build(type, () => [{id: 'l-', k: 'bis', p: [`v${(i + v.length - 1) % v.length}`, `v${i}`, `v${(i + 1) % v.length}`], n: 'L'}])
+      assert.ok(half(s, 'l-') && onSide(s.mesh, s.pts.get('l-').p), `${type} ${i}`)
+    })
+  }
+  // Точки на сторонах взяты не в вершинах: конец всё равно на стороне AC, а не посреди фигуры.
+  const near3 = build('tri', m => [{id: 'k-', k: 'pt', n: 'K', q: {e: 0, t: 0.5}}, {id: 'l-', k: 'bis', p: ['k-', at(m, 'B'), at(m, 'C')], n: 'L'}])
+  assert.ok(half(near3, 'l-') && onSide(near3.mesh, near3.pts.get('l-').p))
+  // Между точками угла есть своя линия: конец на ней.
+  const own = build('quad', m => [{id: 'd-', k: 'seg', a: at(m, 'A'), b: at(m, 'C')}, {id: 'l-', k: 'bis', p: [at(m, 'A'), at(m, 'B'), at(m, 'C')], n: 'L'}])
+  const [A, , C] = own.mesh.v
+  const L = own.pts.get('l-').p
+  assert.ok(Math.abs((C[0] - A[0]) * (L[1] - A[1]) - (C[1] - A[1]) * (L[0] - A[0])) < 1e-9)
+  // Угол в центре окружности и угол снаружи фигуры.
+  const round = build('circle', () => [{id: 'k-', k: 'pt', n: 'K', q: {o: 'o', t: 0}}, {id: 'm-', k: 'pt', n: 'M', q: {o: 'o', t: 1}}, {id: 'l-', k: 'bis', p: ['k-', 'c', 'm-'], n: 'L'},
+    {id: 'x-', k: 'pt', n: 'X', q: {x: 4, y: 0}}, {id: 'y-', k: 'bis', p: ['k-', 'x-', 'm-'], n: 'Y'}])
+  assert.ok(half(round, 'l-') && Math.abs(Math.hypot(...round.pts.get('l-').p) - 1.35) < 1e-9)
+  assert.ok(half(round, 'y-'))
+  assert.ok(!/null|NaN/.test(JSON.stringify(drawSolid({...state('circle'), items: round.items}).list)))
+})
+
+test('названия вершин', () => {
+  const s = sceneOf({type: 'cube', params: {}, names: {v0: 'M', c: 'Q'}, items: [{id: 's-', k: 'seg', a: 'v0', b: 'v1'}]})
+  assert.equal(textOf(s, s.items[0]), 'Отрезок MB')
+  assert.equal(s.pts.get('c').name, 'Q')
+  assert.equal(freeName('med', usedNames(s.mesh, [])), 'M₁')
+  assert.equal(makeMesh('sphere', {}, {v5: 'Z'}).names[5], '')
+  assert.deepEqual(['a1', " b' ", 'ж', '1a', '<b>', 'ABCDE', 'A₁'].map(nameFrom), ['A₁', 'B′', 'Ж', null, null, null, 'A₁'])
+  const clean = cleanObject({id: 'solid', t: 'solid', type: 'cube', names: {v0: 'M', v1: '<b>', __proto__x: 'A', c: 5}})
+  assert.deepEqual(clean.names, {v0: 'M'})
+  assert.deepEqual(cleanObject({id: 'solid', t: 'solid', type: 'cube'}).names, {})
 })

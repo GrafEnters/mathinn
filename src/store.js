@@ -1,4 +1,4 @@
-import {DROPS, KINDS, MAX_CUTS} from './build.js'
+import {DROPS, KINDS, MAX_CUTS, NAME} from './build.js'
 import {FIGURES, FLAT, cleanParams} from './shapes.js'
 
 // Общие данные урока: объекты доски, фигура, открытый раздел. Побеждает более поздняя правка,
@@ -18,7 +18,9 @@ const PRIMITIVE = {
 }
 const twoCorners = o => ({c: color(o.c), w: num(o.w, 1, 60), a: [0, 1, 2, 3].map(i => num(o.a?.[i]))})
 const ref = v => (/^[\w-]{1,40}$/.test(v) ? v : '-')
-const letter = v => (/^[A-Z][₀-₉]{0,2}$/.test(v) ? v : 'X')
+const letter = v => (typeof v === 'string' && NAME.test(v) ? v : 'X')
+const names = raw => Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {}).slice(0, 40).filter(([key, v]) => /^(v\d{1,2}|c)$/.test(key) && typeof v === 'string' && NAME.test(v)).sort())
+const isPicture = src => /^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(src)
 const spot = q => {
   if (Array.isArray(q?.i)) return {i: [ref(q.i[0]), ref(q.i[1])], ...(q.w ? {w: 1} : {})}
   if (q?.o) return {o: ref(q.o), t: num(q.t, -7, 7)}
@@ -34,20 +36,22 @@ const CLEAN = {
   pen: o => ({c: color(o.c), w: num(o.w, 1, 60), p: numbers(o.p, 40000)}),
   line: twoCorners, arrow: twoCorners, rect: twoCorners, oval: twoCorners, tri: twoCorners,
   text: o => ({x: num(o.x), y: num(o.y), s: num(o.s, 4, 800), c: color(o.c), v: str(o.v, 4000)}),
-  img: o => (/^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(o.src) ? {...box(o), src: o.src} : null),
+  img: o => (isPicture(o.src) ? {...box(o), src: o.src} : null),
+  // Картинка рядом с фигурой, размеры в единицах чертежа.
+  shot: o => (isPicture(o.src) ? {on: o.on === 'flat' ? 'flat' : 'solid', x: num(o.x, -40, 40), y: num(o.y, -40, 40), w: num(o.w, 0.05, 40), h: num(o.h, 0.05, 40), src: o.src} : null),
   // u: сколько единиц чертежа помещается в ширину рамки, обычно 4.
   pic: o => ({...box(o), ...(o.u ? {u: num(o.u, 4, 100) || 4} : {}), d: list(o.d, 3000).map(q => PRIMITIVE[q?.k]?.(q)).filter(Boolean)}),
   solid: o => {
     const type = Object.hasOwn(FIGURES, o.type) ? o.type : 'cube'
     return {
-      type, params: cleanParams(type, o.params), cut: Boolean(o.cut),
+      type, params: cleanParams(type, o.params), names: names(o.names), cut: Boolean(o.cut),
       // Точки сечения из уроков до построений: при загрузке figures.js переводит их в новые.
       pts: list(o.pts, 3).map(spot)
     }
   },
   flat: o => {
     const type = Object.hasOwn(FLAT, o.type) ? o.type : 'tri'
-    return {type, params: cleanParams(type, o.params)}
+    return {type, params: cleanParams(type, o.params), names: names(o.names)}
   },
   pan: o => ({x: num(o.x, -9, 9), y: num(o.y, -9, 9), zoom: num(o.zoom, 0.4, 3) || 1}),
   geo: o => {
@@ -68,7 +72,7 @@ const CLEAN = {
 }
 
 /** Лежит на доске, а не относится к фигурам или разделам */
-export const onBoard = o => !['solid', 'turn', 'look', 'flat', 'pan', 'geo', 'tab'].includes(o.t)
+export const onBoard = o => !['solid', 'turn', 'look', 'flat', 'pan', 'geo', 'shot', 'tab'].includes(o.t)
 
 export function cleanObject(raw) {
   if (!raw || typeof raw !== 'object' || !/^[\w-]{1,40}$/.test(raw.id)) return null

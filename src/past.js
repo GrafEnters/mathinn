@@ -28,7 +28,7 @@ export function remember(room, patch) {
 }
 export const forget = room => write(read().filter(l => l.room !== room))
 
-export const hasWork = items => items.some(o => !o.del && (o.t === 'geo' || onBoard(o)))
+export const hasWork = items => items.some(o => !o.del && (o.t === 'geo' || o.t === 'shot' || onBoard(o)))
 
 /** Уроки, которые были до появления списка, находятся по сохранённым доскам. Один раз. */
 export async function findOldLessons() {

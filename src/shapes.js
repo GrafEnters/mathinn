@@ -153,13 +153,17 @@ export function cleanParams(type, raw) {
 
 // Последняя сетка каждой вкладки: плоская и объёмная не вытесняют друг друга.
 const cache = {}
-export function makeMesh(type, params) {
+/** names — свои названия вершин {v0: 'M', c: 'P'}, остальные остаются как у фигуры */
+export function makeMesh(type, params, names = {}) {
   const p = cleanParams(type, params)
-  const key = type + JSON.stringify(p)
+  const key = type + JSON.stringify([p, names])
   const flat = Object.hasOwn(FLAT, type)
   if (cache[flat]?.key === key) return cache[flat].mesh
   const mesh = flat ? flatShape(type, p) : shape(type, p)
   if (flat) mesh.faces = [{i: mesh.v.map((_, i) => i)}]
+  mesh.own = mesh.names
+  mesh.names = mesh.own.map((name, i) => name && (names[`v${i}`] ?? name))
+  mesh.centerName = names.c ?? 'O'
   mesh.flat = flat
   mesh.round = ['cylinder', 'cone', 'conefr', 'sphere', 'circle'].includes(type)
   const byPair = new Map()

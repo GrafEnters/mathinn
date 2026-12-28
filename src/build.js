@@ -8,7 +8,7 @@ import {EPS, add, along, cross, dot, far, height, len, lerp, mean, sub, unit} fr
 // Виды (k): pt точка, seg отрезок, line прямая, alt высота, bis биссектриса, med медиана, cut сечение или секущая, copy копия части чертежа,
 // circ окружность с центром a: через точку b, до касания с линией to или радиусом r, tan касательная из точки a к окружности to.
 // Окружность самой фигуры — ссылка o, поверхность тела — body.
-// Биссектриса бывает двух видов: из точки a до стороны to (на плоскости) или угла по трём точкам p, вершина вторая.
+// Биссектриса угла задана тремя точками p, вершина вторая. Из точки a до стороны to — в уроках, начатых раньше.
 
 export const KINDS = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut', 'copy', 'circ', 'tan']
 export const DROPS = ['alt', 'bis', 'med']
@@ -23,7 +23,14 @@ export function freeName(kind, used) {
   }
   return ''
 }
-export const usedNames = (mesh, items) => new Set([...mesh.names, ...(mesh.center ? ['O'] : []), ...items.map(o => o.n)].filter(Boolean))
+/** Название точки из набранного: «a1» станет A₁, штрих настоящим. Не годится — null. */
+export function nameFrom(text) {
+  const name = text.trim().replace(/['`’]/g, '′').replace(/\d/g, d => SUB[d])
+  const full = name.charAt(0).toUpperCase() + name.slice(1)
+  return NAME.test(full) ? full : null
+}
+export const NAME = /^\p{L}[\p{L}₀-₉′]{0,3}$/u
+export const usedNames = (mesh, items) => new Set([...mesh.names, ...(mesh.center ? [mesh.centerName] : []), ...items.map(o => o.n)].filter(Boolean))
 
 // ---------- Точка на фигуре ----------
 // На ребре {e, t}, на грани {f, k, u, v}, просто на плоскости {x, y}: при изменении размеров точка едет вместе с фигурой.
@@ -164,7 +171,7 @@ export function resolve(mesh, items) {
   const tangents = []
   if (mesh.flat && mesh.round) circles.set('o', {c: mesh.center, r: Math.hypot(...mesh.v[0])})
   mesh.names.forEach((name, i) => name && pts.set(`v${i}`, {p: mesh.v[i], name}))
-  if (mesh.center) pts.set('c', {p: mesh.center, name: 'O'})
+  if (mesh.center) pts.set('c', {p: mesh.center, name: mesh.centerName})
   const lineOf = ref => {
     const edge = /^e\d+$/.test(ref) && mesh.edges[ref.slice(1)]
     return edge ? {a: mesh.v[edge.a], b: mesh.v[edge.b]} : lines.get(ref)
@@ -221,9 +228,11 @@ export function resolve(mesh, items) {
       const [a, p, b] = o.p.map(ref => pts.get(ref)?.p)
       if (!a || !p || !b || !isAngle(a, p, b)) continue
       const rays = [a, b].map(q => unit(sub(q, p)))
-      // Биссектриса делит отрезок между сторонами угла в отношении этих сторон.
-      const foot = lerp(a, b, far(p, a) / (far(p, a) + far(p, b)))
-      drops.set(o.id, {item: o, p, line: {a, b}, rays, foot})
+      // На плоскости биссектриса доходит до стороны фигуры. Если между точками угла уже есть линия, то до неё, как и в объёме:
+      // там она делит отрезок между сторонами угла в отношении этих сторон.
+      const side = mesh.flat && !joined(mesh, lines, {a, b}) && sideAhead(mesh, p, unit(add(...rays)))
+      const foot = side ? side.foot : lerp(a, b, far(p, a) / (far(p, a) + far(p, b)))
+      drops.set(o.id, {item: o, p, line: side || {a, b}, rays, foot})
       pts.set(o.id, {p: foot, name: o.n, item: o})
       lines.set(o.id, {a: p, b: foot, ray: true, item: o})
     } else {
@@ -250,6 +259,32 @@ export function resolve(mesh, items) {
     }
   }
   return {mesh, items, pts, lines, drops, cuts, flat, copies, circles, tangents}
+}
+
+/** Проведена ли уже линия между концами отрезка: ребро или построение */
+export const joined = (mesh, lines, {a, b}) => {
+  const on = (own, p) => {
+    const t = along(own.a, own.b, p)
+    return within(own, t) && far(p, lerp(own.a, own.b, t)) < 1e-4
+  }
+  return [...mesh.edges.filter(e => !e.soft).map(e => ({a: mesh.v[e.a], b: mesh.v[e.b]})), ...lines.values()].some(own => on(own, a) && on(own, b))
+}
+
+/** Где луч из точки внутри плоской фигуры встретит её сторону: {a, b, foot} или null, если точка снаружи */
+function sideAhead(mesh, p, way) {
+  const ray = {a: p, b: add(p, way), ray: true}
+  if (mesh.round) {
+    const circle = {c: mesh.center, r: Math.hypot(...mesh.v[0])}
+    const foot = far(p, circle.c) < circle.r + 1e-3 && crossing(ray, circle)
+    return foot && far(foot, p) > 1e-2 ? {a: foot, b: add(foot, [-foot[1], foot[0], 0]), foot, inf: true} : null
+  }
+  const hits = []
+  for (const e of mesh.edges) {
+    const side = {a: mesh.v[e.a], b: mesh.v[e.b]}
+    const foot = meet(ray, side)
+    if (foot && far(foot, p) > 1e-2 && !hits.some(h => far(h.foot, foot) < 1e-3)) hits.push({...side, foot})
+  }
+  return hits.length === 1 ? hits[0] : null
 }
 
 /** Три точки образуют угол с вершиной p, а не лежат на одной прямой */
@@ -387,8 +422,8 @@ export function textOf(scene, o) {
 
 // Сцену спрашивают рисование, наводка и список: пока построения те же, она считается один раз.
 const scenes = new WeakMap()
-export function sceneOf({type, params, items}) {
-  const mesh = makeMesh(type, params)
+export function sceneOf({type, params, names, items}) {
+  const mesh = makeMesh(type, params, names)
   let scene = scenes.get(items)
   if (scene?.mesh !== mesh) scenes.set(items, scene = resolve(mesh, items))
   return scene

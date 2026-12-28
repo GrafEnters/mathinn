@@ -1,6 +1,6 @@
 // Геометрия без библиотек. Объёмные фигуры выпуклые, проекция параллельная, как в учебнике; плоские — та же сетка, вид сверху.
 // На выходе список простых примитивов: его рисует и окно фигур, и доска.
-import {angleOn, clipFace, contacts, crossing, describe, freeName, onCircle, pierce, sceneOf, sectionOf, planeAxes, usedNames, within} from './build.js'
+import {angleOn, clipFace, contacts, crossing, describe, freeName, joined, onCircle, pierce, sceneOf, sectionOf, planeAxes, usedNames} from './build.js'
 import {EPS, TAU, add, along, dot, far, height, len, lerp, mean, sub, unit} from './vec.js'
 
 export function camera(yaw, pitch) {
@@ -326,7 +326,7 @@ function drawBuilt(state, scene, {cuts, gone, keep, shade}, glow, ghosts) {
     const size = Math.min(0.14, far(p, foot) / 3)
     if (base) {
       const t = along(base.a, base.b, foot)
-      if (item.p && !joined(mesh, lines, base)) line([[base.a, base.b]], {...thin, w: 1.4, dash: 1})
+      if (item.p && !base.foot && !joined(mesh, lines, base)) line([[base.a, base.b]], {...thin, w: 1.4, dash: 1})
       if (!base.inf && (t < -1e-4 || t > 1 + 1e-4)) line([[t < 0 ? base.a : base.b, foot]], {...thin, w: 1.6, dash: 1})
     } else if (plane.pts && !gone(foot)) {
       // Основание высоты мимо грани: пунктир показывает, где она лежит в плоскости.
@@ -392,7 +392,7 @@ function drawBuilt(state, scene, {cuts, gone, keep, shade}, glow, ghosts) {
   mesh.names.forEach((name, i) => name && !gone(mesh.v[i]) && label(mesh.v[i], name, INK))
   if (centre) {
     if (mesh.flat || mesh.r) dotAt(mesh.center, 4, INK)
-    label(mesh.center, 'O', INK)
+    label(mesh.center, mesh.centerName, INK)
   }
   const own = [...pts].filter(([ref, q]) => q.item && !gone(q.p))
   const spots = own.map(([, q]) => q.p)
@@ -432,15 +432,6 @@ export function circleNear(scene, x, y, scale, reach = 12) {
   return best?.ref ?? null
 }
 
-/** Проведена ли уже линия между концами отрезка: ребро или построение */
-const joined = (mesh, lines, {a, b}) => {
-  const on = (own, p) => {
-    const t = along(own.a, own.b, p)
-    return within(own, t) && far(p, lerp(own.a, own.b, t)) < 1e-4
-  }
-  return [...mesh.edges.filter(e => !e.soft).map(e => ({a: mesh.v[e.a], b: mesh.v[e.b]})), ...lines.values()].some(own => on(own, a) && on(own, b))
-}
-
 /** Копия под мышкой */
 export const copyAt = (scene, x, y) => scene.copies.findLast(c => inPoly(c.poly, x, -y))?.id ?? null
 
@@ -459,7 +450,7 @@ const onScreen = (a, b, x, y) => {
   const t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / l2))
   return {t, l: Math.sqrt(l2), miss: Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y)}
 }
-const inPoly = (poly, x, y) => poly.reduce((odd, [ax, ay], i) => {
+export const inPoly = (poly, x, y) => poly.reduce((odd, [ax, ay], i) => {
   const [bx, by] = poly[(i + 1) % poly.length]
   return (ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax ? !odd : odd
 }, false)
@@ -580,7 +571,7 @@ export function spotAt(state, scene, x, y, scale, reach) {
   return q && {q}
 }
 
-/** Куда вести высоту, медиану или биссектрису из точки from: ссылка на ребро, отрезок, грань или сечение. */
+/** Куда вести высоту или медиану из точки from: ссылка на ребро, отрезок, грань или сечение. */
 export function targetAt(state, scene, x, y, scale, from, kind, cuts = []) {
   const {mesh} = scene
   const {xy, toward} = cameraOf(mesh, state)
@@ -591,7 +582,7 @@ export function targetAt(state, scene, x, y, scale, from, kind, cuts = []) {
   // На плоскости целиться не надо: берётся ближайшая сторона.
   const line = lineNear(state, scene, x, y, scale, {reach: 12, edges: true, skip}) ?? (mesh.flat ? lineNear(state, scene, x, y, scale, {reach: 1e9, edges: true, skip}) : null)
   if (line) return line.ref
-  if (mesh.flat || kind === 'bis') return null
+  if (mesh.flat) return null
   const off = plane => Math.abs(height(plane, p)) > 1e-4
   const under = c => kind === 'alt' && off(c.plane) && c.poly.length > 2 && inPoly(c.poly.map(xy), x, y)
   const open = cuts.find(c => c.item.cut && under(c))

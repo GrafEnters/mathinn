@@ -181,6 +181,7 @@ header { display: flex; align-items: center; gap: .9rem; padding: .8rem 1rem; co
 .solid-view .layer { cursor: crosshair; }
 .solid-hint { position: absolute; left: 50%; bottom: 1rem; translate: -50% 0; width: max-content; max-width: calc(100% - 2rem); padding: .5rem 1rem; border-radius: 16px; background: var(--lemon); font-weight: 600; font-size: .92rem; pointer-events: none; }
 .solid-hint:empty { display: none; }
+.solid-view .naming-point { position: absolute; translate: -50% -50%; width: 5rem; padding: .3rem .4rem; border: 3px solid var(--ink); text-align: center; font-size: 1.15rem; font-weight: 600; }
 .solid-panel { display: flex; flex-direction: column; gap: .65rem; padding: 1rem; overflow: auto; background: var(--haze); }
 .solid-panel > * { flex: none; }
 .kinds { display: grid; grid-template-columns: repeat(6, 1fr); gap: .3rem; }
@@ -397,7 +398,7 @@ dialog form, #link[open], #presets, #peers-report { display: grid; gap: .85rem; 
 }
 
 /* Доска и фигуры смотрят на своё место, а не на размер экрана */
-@container work (max-height: 43rem) {
+@container work (max-height: 46rem) {
   .solid-view .tools button { width: 2.3rem; height: 2.3rem; }
 }
 @container work (max-height: 37rem) {

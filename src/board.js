@@ -1,4 +1,4 @@
-import {boxOf, flatBox, hit, inkPath, moved, paint, rotated, spin, textSize, whenPictureLoads} from './paint.js'
+import {boxOf, flatBox, hit, inkPath, moved, paint, readPicture, rotated, spin, textSize, whenPictureLoads} from './paint.js'
 import {onBoard} from './store.js'
 
 const CELL = 32
@@ -77,7 +77,7 @@ export class Board {
 
     this.resizer = new ResizeObserver(() => this.#resize())
     this.resizer.observe(root)
-    whenPictureLoads(() => this.#redraw(1))
+    this.offPictures = whenPictureLoads(() => this.#redraw(1))
     document.fonts?.ready.then(() => this.#redraw(1))
     on(store, 'change', ({detail}) => this.#onChange(detail))
     on(this.top, 'pointerdown', e => this.#down(e))
@@ -94,6 +94,7 @@ export class Board {
 
   destroy() {
     this.#finishText?.()
+    this.offPictures()
     this.off.abort()
     this.resizer.disconnect()
     cancelAnimationFrame(this.#frame)
@@ -633,16 +634,9 @@ export class Board {
     for (const file of files) {
       if (!file.type.startsWith('image/')) continue
       try {
-        const bitmap = await createImageBitmap(file)
-        const k = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
-        const canvas = el('canvas', {width: Math.round(bitmap.width * k), height: Math.round(bitmap.height * k)})
-        const ctx = canvas.getContext('2d')
-        ctx.fillStyle = '#fff'
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-        const src = canvas.toDataURL('image/webp', 0.85)
-        const fit = Math.min(1, (this.w ?? 800) * 0.6 / this.view.k / canvas.width, (this.h ?? 600) * 0.7 / this.view.k / canvas.height)
-        const [w, h] = [canvas.width * fit, canvas.height * fit]
+        const {src, ...size} = await readPicture(file)
+        const fit = Math.min(1, (this.w ?? 800) * 0.6 / this.view.k / size.w, (this.h ?? 600) * 0.7 / this.view.k / size.h)
+        const [w, h] = [size.w * fit, size.h * fit]
         this.add({t: 'img', x: at[0] - w / 2, y: at[1] - h / 2, w, h, src}, true)
       } catch {
         this.toast(`Картинка «${file.name}» не открылась`)
@@ -744,7 +738,8 @@ export class Board {
   }
 
   #eraseAt(x, y) {
-    const under = this.#items().filter(o => !o.lock && hit(o, x, y, 8 / this.view.k))
+    // Чертежи и картинки стёрка не трогает: иначе вместе с пометкой поверх пропадало бы и то, на чём она сделана.
+    const under = this.#items().filter(o => !o.lock && !['pic', 'img'].includes(o.t) && hit(o, x, y, 8 / this.view.k))
     if (!under.length) return
     this.#action.gone.push(...under.map(o => [o.id, o]))
     this.store.remove(...under.map(o => o.id))
@@ -825,6 +820,7 @@ export class Board {
     if (a.type === 'pen') this.#commit([a.o])
     if (a.type === 'shape' && Math.hypot(a.o.a[2] - a.o.a[0], a.o.a[3] - a.o.a[1]) * this.view.k > 4) this.#commit([a.o])
     if (a.type === 'erase' && a.gone.length) this.#record(a.gone, a.gone.map(([id]) => [id, undefined]))
+    else if (a.type === 'erase' && ['pic', 'img'].includes(this.#hitAt(a.x, a.y)?.t)) this.toast('Фигуры и картинки стёрка не трогает. Чтобы убрать, выбери (V) и нажми Delete.')
     if (a.now) this.#record(a.items.map(o => [o.id, o]), a.now.map(o => [o.id, o]))
     if (a.locked && Math.hypot(a.x2 - a.x, a.y2 - a.y) * this.view.k < 4) this.#sel = new Set([a.locked])
     else if (a.type === 'marquee') {

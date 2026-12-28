@@ -108,9 +108,10 @@ export class Lesson {
     const files = [...event.clipboardData?.files ?? []].filter(f => f.type.startsWith('image/'))
     const text = event.clipboardData?.getData('text/plain').trim()
     if (!files.length && !text) return false
-    this.open('board')
-    if (files.length) this.board.addImages(files)
+    // Картинка встаёт туда, где работают: на доску или рядом с фигурой.
+    if (files.length) this[this.tab].addImages(files)
     else {
+      this.open('board')
       const [x, y] = this.board.middle()
       this.board.add({t: 'text', x: x - 150, y: y - 30, s: 30, c: this.board.color, v: text.slice(0, 4000)}, true)
     }

@@ -95,13 +95,28 @@ export function textSize(v, s) {
 }
 
 const pictures = new Map()
-let onPicture = () => {}
-export const whenPictureLoads = handler => { onPicture = handler }
+const waiting = new Set()
+/** Возвращает функцию, которая отписывает */
+export const whenPictureLoads = handler => { waiting.add(handler); return () => waiting.delete(handler) }
+
+/** Файл с картинкой -> {src, w, h}: ужатая до разумного размера, на белом */
+export async function readPicture(file) {
+  const bitmap = await createImageBitmap(file)
+  const k = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(bitmap.width * k))
+  canvas.height = Math.max(1, Math.round(bitmap.height * k))
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  return {src: canvas.toDataURL('image/webp', 0.85), w: canvas.width, h: canvas.height}
+}
 function picture(src) {
   let image = pictures.get(src)
   if (!image) {
     image = new Image()
-    image.onload = () => onPicture()
+    image.onload = () => { for (const tell of waiting) tell() }
     image.src = src
     pictures.set(src, image)
   }

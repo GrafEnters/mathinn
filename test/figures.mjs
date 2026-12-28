@@ -66,9 +66,8 @@ try {
   await click(a, 'flat', 'AB', 0.8)
   check('высота с точкой в основании', await has(b, 'flat', 'Высота CH к AB'))
   await b.keyboard.press('b')
-  await click(b, 'flat', 'A')
-  await click(b, 'flat', 'BC', 0.5)
-  check('биссектриса от ученика', await has(a, 'flat', 'Биссектриса AL к BC'))
+  for (const name of ['B', 'A', 'C']) await click(b, 'flat', name)
+  check('биссектриса от ученика', await has(a, 'flat', 'Биссектриса AL угла BAC'))
   await a.keyboard.press('n')
   await click(a, 'flat', 'B')
   await click(a, 'flat', 'AC', 0.3)
@@ -102,7 +101,7 @@ try {
   await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z')
   await a.keyboard.press('Control+z')
   await rows(a, 'flat', 3)
-  check('и дальше по шагам, чужая биссектриса цела', JSON.stringify(await names(a, 'flat')) === JSON.stringify(['Высота CH к AB', 'Биссектриса AL к BC', 'Медиана BM к AC']), (await names(a, 'flat')).join(', '))
+  check('и дальше по шагам, чужая биссектриса цела', JSON.stringify(await names(a, 'flat')) === JSON.stringify(['Высота CH к AB', 'Биссектриса AL угла BAC', 'Медиана BM к AC']), (await names(a, 'flat')).join(', '))
 
   // Удаление вместе с тем, что держится.
   await a.keyboard.press('l')
