@@ -243,9 +243,24 @@ try {
   await a.mouse.click(sx, sy)
   await a.mouse.click(sx + 90, sy - 60)
   check('радиус шара из центра', await has(b, 'solid', 'Отрезок OK'))
+  await a.mouse.click(sx - 120, sy + 40)
+  await a.mouse.click(sx + 60, sy + 110)
+  await a.keyboard.press('b')
+  await a.mouse.click(sx - 120, sy + 40); await a.mouse.click(sx, sy); await a.mouse.click(sx + 60, sy + 110)
+  await a.keyboard.press('p')
+  const out = await a.evaluate(() => {
+    const f = mathinn.lesson.solid
+    const o = f.drawn.list.filter(o => o.k === 'o' && o.r === 4.5)
+    const r = f.canvas.getBoundingClientRect()
+    const [mx, my] = f.middle
+    return o.map(p => [r.left + mx + p.x * f.scale, r.top + my + p.y * f.scale])
+  })
   await a.mouse.move(5, 5)
   await a.waitForTimeout(150)
   await a.screenshot({path: `${OUT}/sphere.png`})
+  check('луч из центра отмечен на поверхности шара', out.length === 1, String(out.length))
+  await a.mouse.click(...out[0])
+  check('и отметку можно сделать точкой', await until(b, () => [...document.querySelectorAll('#solid .text')].some(n => /∩ поверхность/.test(n.textContent))))
 
   // Урок, сохранённый до построений: три точки лежали в самой фигуре.
   await a.evaluate(() => {

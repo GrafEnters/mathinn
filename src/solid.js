@@ -1,7 +1,6 @@
 // Геометрия без библиотек. Объёмные фигуры выпуклые, проекция параллельная, как в учебнике; плоские — та же сетка, вид сверху.
 // На выходе список простых примитивов: его рисует и окно фигур, и доска.
-import {angleOn, clipFace, contacts, crossing, describe, freeName, onCircle, sceneOf, sectionOf, planeAxes, usedNames, within} from './build.js'
-import {ROUND} from './shapes.js'
+import {angleOn, clipFace, contacts, crossing, describe, freeName, onCircle, pierce, sceneOf, sectionOf, planeAxes, usedNames, within} from './build.js'
 import {EPS, TAU, add, along, dot, far, height, len, lerp, mean, sub, unit} from './vec.js'
 
 export function camera(yaw, pitch) {
@@ -42,6 +41,7 @@ const mix = (hex, light) => '#' + [1, 3, 5].map(i => {
   return Math.round(light > 0 ? v + (255 - v) * light : v * (1 + light)).toString(16).padStart(2, '0')
 }).join('')
 
+const RIM = 160 // контур шара: при таком шаге углов не видно и на приближении
 const INK = '#1d0c4a'
 const BODY = '#7cc8ff'
 const BUILT = '#43229a'
@@ -166,10 +166,10 @@ function drawBody(state, scene) {
   const solid = []
   const hidden = []
   if (mesh.r) {
-    const circle = (a, b) => Array.from({length: ROUND + 1}, (_, i) => add([0, 0, 0].map((_, j) => a[j] * mesh.r * Math.cos(TAU * i / ROUND)), b, mesh.r * Math.sin(TAU * i / ROUND)))
+    const circle = (a, b) => Array.from({length: RIM + 1}, (_, i) => add([0, 0, 0].map((_, j) => a[j] * mesh.r * Math.cos(TAU * i / RIM)), b, mesh.r * Math.sin(TAU * i / RIM)))
     const rim = circle(cam.right, cam.up)
     const equator = circle([1, 0, 0], [0, 1, 0])
-    for (let i = 0; i < ROUND; i++) {
+    for (let i = 0; i < RIM; i++) {
       solid.push([rim[i], rim[i + 1]])
       ;(dot(lerp(equator[i], equator[i + 1], 0.5), toward) > 0 ? solid : hidden).push([equator[i], equator[i + 1]])
     }
@@ -408,7 +408,8 @@ function drawBuilt(state, scene, {cuts, gone, keep, shade}, glow, ghosts) {
       label(mark.p, name, mix(c.hue[1], -0.35))
     }
   }
-  for (const p of contacts(scene)) if (!gone(p) && ![...spots, ...mesh.v].some(q => far(p, q) < 3e-3)) dotAt(p, 4.5, '#c8a4ff')
+  const known = [...spots, ...marked, ...mesh.v.filter((_, i) => mesh.names[i])]
+  for (const p of contacts(scene)) if (!gone(p) && !known.some(q => far(p, q) < 3e-3)) dotAt(p, 4.5, '#c8a4ff')
   for (const ref of lit) if (pts.has(ref)) dotAt(pts.get(ref).p, 11, GLOW)
   for (const [ref, {p, name, item}] of own) {
     // Свободную точку можно тянуть, она крупная и жёлтая. Построенная сама стоит на месте.
@@ -531,7 +532,9 @@ export function lineNear(state, scene, x, y, scale, {reach = 12, edges = false, 
  */
 export function spotAt(state, scene, x, y, scale, reach) {
   const ref = pointNear(state, scene, x, y, scale, reach)
-  if (ref) return {ref, p: scene.pts.get(ref).p}
+  const ready = ref && {ref, p: scene.pts.get(ref).p}
+  const missOf = p => { const [px, py] = cameraOf(scene.mesh, state).xy(p); return Math.hypot(px - x, py - y) * scale }
+  if (ready && missOf(ready.p) < 4) return ready
   const {mesh, lines, circles} = scene
   const {xy} = cameraOf(mesh, state)
   // Пересечение под мышкой бывает только у линий, которые сами проходят рядом.
@@ -549,7 +552,15 @@ export function spotAt(state, scene, x, y, scale, reach) {
         if (miss < 13 && (!best || miss < best.miss)) best = {miss, q: {i: [id, other], ...(w ? {w} : {})}, p}
       }
     })
-    if (best) return best
+    if (!mesh.flat) for (const [id, own] of all) pierce(mesh, own).forEach((p, w) => {
+      if (!p) return
+      const [px, py] = xy(p)
+      const miss = Math.hypot(px - x, py - y) * scale
+      if (miss < 13 && (!best || miss < best.miss)) best = {miss, q: {i: [id, 'body'], ...(w ? {w} : {})}, p}
+    })
+    // Готовая точка уступает пересечению, только если курсор явно на нём.
+    if (best && !(ready && (missOf(ready.p) < best.miss + 3 || far(ready.p, best.p) < 3e-3))) return best
+    if (ready) return ready
     const near = lineNear(state, scene, x, y, scale)
     if (near) {
       const {a, b} = lines.get(near.ref)
@@ -564,6 +575,7 @@ export function spotAt(state, scene, x, y, scale, reach) {
       return {q: {o: round[0], t}, p: onCircle(round[1], t)}
     }
   }
+  if (ready) return ready
   const q = pick(state, x, y, scale)
   return q && {q}
 }

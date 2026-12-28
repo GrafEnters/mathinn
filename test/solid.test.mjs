@@ -198,6 +198,22 @@ test('центр шара виден и годится для построени
   assert.equal(textOf(drawn, items[1]), 'Отрезок OK')
 })
 
+test('точки, где линии проходят сквозь поверхность', () => {
+  for (const type of ['sphere', 'cube', 'cylinder', 'pyramid']) {
+    const s = sceneOf({type, params: defaults(type), items: [
+      {id: 'p-', k: 'pt', n: 'K', q: {f: type === 'sphere' ? 300 : 3, k: 1, u: 0.3, v: 0.3}}, {id: 'q-', k: 'pt', n: 'M', q: {f: type === 'sphere' ? 1200 : 5, k: 1, u: 0.2, v: 0.3}},
+      {id: 'r-', k: 'pt', n: 'N', q: {f: type === 'sphere' ? 700 : 0, k: 1, u: 0.3, v: 0.3}},
+      {id: 'b-', k: 'bis', p: ['p-', 'r-', 'q-'], n: 'L'}, {id: 'x-', k: 'pt', n: 'X', q: {i: ['b-', 'body'], w: 1}}
+    ].filter(o => type !== 'pyramid' || o.id !== 'q-' || (o.q = {f: 1, k: 1, u: 0.2, v: 0.3}))})
+    const x = s.pts.get('x-')?.p
+    assert.ok(x, type)
+    // Точка на поверхности и дальше основания биссектрисы.
+    assert.ok(Math.abs(Math.max(...s.mesh.faces.map(f => f.n.reduce((t, n, i) => t + n * x[i], 0) - f.k))) < 1e-9)
+    assert.ok(contacts(s).some(p => near(p, x)))
+    assert.equal(textOf(s, s.items.at(-1)), 'X = NL ∩ поверхность')
+  }
+})
+
 test('копия повторяет исходные точки', () => {
   const make = m => [{id: 'h-', k: 'alt', a: at(m, 'C'), to: side(m, 'AB'), n: 'H'}, {id: 'c-', k: 'copy', p: [at(m, 'A'), 'h-', at(m, 'C')], x: 4, y: 0}]
   for (const params of [defaults('tri'), {...defaults('tri'), x2: 0.7, y2: 1.5}]) {

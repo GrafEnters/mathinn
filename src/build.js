@@ -7,7 +7,7 @@ import {EPS, add, along, cross, dot, far, height, len, lerp, mean, sub, unit} fr
 // Ссылки: v3 вершина, e5 ребро, f0 грань, c центр, остальное — id другого построения.
 // Виды (k): pt точка, seg отрезок, line прямая, alt высота, bis биссектриса, med медиана, cut сечение или секущая, copy копия части чертежа,
 // circ окружность с центром a: через точку b, до касания с линией to или радиусом r, tan касательная из точки a к окружности to.
-// Окружность самой фигуры — ссылка o.
+// Окружность самой фигуры — ссылка o, поверхность тела — body.
 // Биссектриса бывает двух видов: из точки a до стороны to (на плоскости) или угла по трём точкам p, вершина вторая.
 
 export const KINDS = ['pt', 'seg', 'line', 'alt', 'bis', 'med', 'cut', 'copy', 'circ', 'tan']
@@ -80,9 +80,38 @@ export function crossing(p, q, w = 0) {
   return within(line, t) ? x : null
 }
 
-/** Где нарисованные окружности касаются сторон, линий и друг друга или пересекают их */
+// Стенки одним массивом чисел: у шара их почти две тысячи, а спрашивают о них на каждый кадр.
+const walls = new WeakMap()
+function wallsOf(mesh) {
+  if (!walls.has(mesh)) walls.set(mesh, Float64Array.from(mesh.faces.flatMap(({n, k}) => [...n, k])))
+  return walls.get(mesh)
+}
+
+/** Где линия входит в тело (w = 0) и где выходит (w = 1). Тело выпуклое, больше двух таких точек не бывает. */
+export function pierce(mesh, line) {
+  const d = sub(line.b, line.a)
+  let [from, to] = [-Infinity, Infinity]
+  const w = wallsOf(mesh)
+  const [ax, ay, az] = line.a
+  const [dx, dy, dz] = d
+  for (let i = 0; i < w.length; i += 4) {
+    const room = w[i + 3] - w[i] * ax - w[i + 1] * ay - w[i + 2] * az
+    const way = w[i] * dx + w[i + 1] * dy + w[i + 2] * dz
+    if (Math.abs(way) < 1e-9) { if (room < -1e-6) return [null, null] }
+    else if (way > 0) to = Math.min(to, room / way)
+    else from = Math.max(from, room / way)
+  }
+  if (from > to + 1e-6) return [null, null]
+  return [from, to].map(t => (within(line, t) ? lerp(line.a, line.b, t) : null))
+}
+
+/** Точки, которые отмечаются сами: окружность со сторонами, линиями и другими окружностями, а в объёме линии с поверхностью */
 export function contacts({mesh, lines, circles}) {
   const found = []
+  if (!mesh.flat) {
+    for (const line of lines.values()) for (const p of pierce(mesh, line)) if (p && !found.some(q => far(p, q) < 3e-3)) found.push(p)
+    return found
+  }
   const rounds = [...circles.values()]
   const edges = mesh.round ? [] : mesh.edges.map(e => ({a: mesh.v[e.a], b: mesh.v[e.b]}))
   rounds.forEach((circle, i) => {
@@ -149,7 +178,8 @@ export function resolve(mesh, items) {
       let p = null
       if (o.q.i) {
         const [a, b] = o.q.i.map(ref => lineOf(ref) ?? circles.get(ref))
-        p = a && b && crossing(a, b, o.q.w)
+        if (o.q.i[1] === 'body') p = a && !mesh.flat && pierce(mesh, a)[o.q.w ?? 0]
+        else p = a && b && crossing(a, b, o.q.w)
       } else if (o.q.o) {
         const circle = circles.get(o.q.o)
         p = circle && onCircle(circle, o.q.t)
@@ -326,6 +356,7 @@ export function textOf(scene, o) {
       return (round[1] > round.at(-1) ? [round[0], ...round.slice(1).reverse()] : round).join('')
     }
     const other = items.find(x => x.id === ref)
+    if (ref === 'body') return 'поверхность'
     if (ref === 'o' || other?.k === 'circ') return 'окружность'
     if (other?.k === 'tan' && !pts.has(ref)) return 'касательная'
     return !other ? '?' : other.k === 'cut' ? other.p.map(name).join('') : other.p ? name(other.p[1]) + other.n : name(other.a) + (other.b ? name(other.b) : other.n)
